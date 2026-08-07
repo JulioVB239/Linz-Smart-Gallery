@@ -1,0 +1,487 @@
+# Lins Smart Gallery — Roadmap
+
+## Objetivo do roadmap
+
+O desenvolvimento será incremental.
+
+Cada etapa deve estar funcional e testada antes de avançar.
+
+O foco inicial será:
+
+1. desempenho;
+2. indexação;
+3. navegação;
+4. gerenciamento;
+5. segurança.
+
+Recursos avançados de IA ficam fora da primeira versão.
+
+---
+
+# Fase 0 — Laboratório técnico
+
+Objetivo:
+
+Validar a arquitetura antes de construir o aplicativo completo.
+
+## 0.1 — Projeto Android
+
+- criar projeto Kotlin;
+- configurar Jetpack Compose;
+- configurar Material 3;
+- configurar Git;
+- verificar build;
+- instalar no dispositivo físico.
+
+Resultado esperado:
+
+```text
+Lins Smart Gallery abre no celular.
+```
+
+---
+
+## 0.2 — Permissões
+
+Implementar:
+
+- acesso a imagens;
+- acesso a vídeos;
+- tratamento de permissão negada;
+- tratamento de acesso parcial.
+
+Resultado esperado:
+
+O aplicativo conhece corretamente o nível de acesso disponível.
+
+---
+
+## 0.3 — MediaStore
+
+Consultar:
+
+- imagens;
+- vídeos;
+- quantidade de mídias;
+- tamanho total;
+- nome;
+- data;
+- tamanho;
+- dimensões;
+- duração.
+
+Nenhuma operação de escrita nesta fase.
+
+---
+
+## 0.4 — Primeira grid
+
+Criar:
+
+- LazyVerticalGrid;
+- thumbnails;
+- scroll;
+- suporte a imagens;
+- suporte visual a vídeos.
+
+Comparar:
+
+- `loadThumbnail()`;
+- Coil;
+- outras alternativas se necessário.
+
+---
+
+## 0.5 — Benchmark inicial
+
+Medir no dispositivo físico:
+
+- cold start;
+- warm start;
+- carregamento inicial;
+- primeira thumbnail;
+- scroll;
+- RAM;
+- CPU.
+
+Registrar resultados.
+
+---
+
+# Fase 1 — Índice rápido
+
+## 1.1 — Room
+
+Criar índice local para:
+
+- mídia;
+- pastas;
+- tamanho;
+- datas;
+- metadados principais.
+
+---
+
+## 1.2 — Inicialização rápida
+
+Implementar:
+
+```text
+Room
+↓
+interface imediata
+↓
+sincronização em background
+```
+
+---
+
+## 1.3 — Sincronização incremental
+
+Implementar:
+
+- MediaStore generation;
+- detecção de novos arquivos;
+- alterações;
+- remoções;
+- ContentObserver.
+
+---
+
+## 1.4 — Testes de escala
+
+Testar progressivamente:
+
+- biblioteca real;
+- 10.000 mídias;
+- 25.000 mídias;
+- 50.000 mídias quando viável.
+
+---
+
+# Fase 2 — Galeria funcional
+
+## 2.1 — Tela principal
+
+Exibir:
+
+- fotos;
+- vídeos;
+- grid adaptativa.
+
+---
+
+## 2.2 — Ordenação
+
+Implementar:
+
+- mais recente;
+- mais antigo;
+- maior primeiro;
+- menor primeiro;
+- nome A–Z;
+- nome Z–A.
+
+---
+
+## 2.3 — Agrupamento
+
+Implementar:
+
+- dia;
+- mês;
+- ano;
+- pasta.
+
+---
+
+## 2.4 — Agrupamento + ordenação
+
+Permitir combinações.
+
+Exemplo:
+
+```text
+Agrupar por mês
++
+ordenar por tamanho dentro de cada mês
+```
+
+Essa função é requisito prioritário.
+
+---
+
+# Fase 3 — Visualizador
+
+## 3.1 — Imagens
+
+Implementar:
+
+- abrir imagem;
+- swipe;
+- zoom;
+- double tap;
+- orientação adequada;
+- voltar para posição anterior da grid.
+
+---
+
+## 3.2 — Vídeos
+
+Implementar com Media3:
+
+- play;
+- pause;
+- seek;
+- duração;
+- fullscreen.
+
+---
+
+## 3.3 — Informações
+
+Exibir:
+
+- nome;
+- caminho;
+- tamanho;
+- resolução;
+- data;
+- MIME type;
+- duração;
+- URI quando apropriado.
+
+---
+
+# Fase 4 — Seleção
+
+Implementar:
+
+- seleção única;
+- seleção múltipla;
+- selecionar tudo;
+- inverter seleção;
+- seleção por intervalo;
+- seleção de agrupamento inteiro.
+
+Exemplo:
+
+```text
+Selecionar todo março de 2025
+```
+
+---
+
+# Fase 5 — Lixeira
+
+Primeira operação destrutiva do projeto.
+
+Implementar:
+
+- OperationValidator;
+- confirmação;
+- MediaStore trash;
+- tratamento de erro;
+- lotes;
+- atualização do índice.
+
+Testes rigorosos obrigatórios.
+
+---
+
+# Fase 6 — Gerenciamento de arquivos
+
+Implementar progressivamente:
+
+## 6.1 — Mover
+
+- seleção de destino;
+- resumo da operação;
+- confirmação;
+- validação.
+
+## 6.2 — Copiar
+
+- seleção de destino;
+- verificação de espaço;
+- tratamento de conflito.
+
+## 6.3 — Renomear
+
+- arquivo único;
+- validação de nome;
+- conflito de nomes.
+
+## 6.4 — Exclusão permanente
+
+Adicionar somente depois de a lixeira estar estável.
+
+Deve ter confirmação reforçada.
+
+---
+
+# Fase 7 — Análise de armazenamento
+
+Criar área específica para limpeza.
+
+## 7.1 — Por período
+
+Exemplo:
+
+```text
+2026 — 64 GB
+2025 — 38 GB
+2024 — 20 GB
+```
+
+---
+
+## 7.2 — Por mês
+
+Exemplo:
+
+```text
+Janeiro — 3,8 GB
+Fevereiro — 9,4 GB
+Março — 2,1 GB
+```
+
+---
+
+## 7.3 — Arquivos grandes
+
+Filtros:
+
+- > 10 MB;
+- > 50 MB;
+- > 100 MB;
+- > 500 MB;
+- > 1 GB.
+
+---
+
+## 7.4 — Vídeos grandes
+
+Área dedicada para vídeos ordenados por:
+
+- tamanho;
+- duração;
+- data.
+
+---
+
+# Fase 8 — Ferramentas de produtividade
+
+Possíveis funções:
+
+- filtros personalizados;
+- pastas ignoradas;
+- atalhos;
+- favoritos;
+- sessões de limpeza;
+- seleção rápida;
+- filtros salvos.
+
+---
+
+# Fase 9 — Treemap
+
+Criar representação visual inspirada em analisadores de armazenamento.
+
+Exemplo:
+
+```text
+┌──────────────────────┬───────────┐
+│                      │           │
+│ vídeo 4,8 GB         │ 2,1 GB    │
+│                      │           │
+├───────────┬──────────┴───────────┤
+│ 800 MB    │ fotos                │
+└───────────┴──────────────────────┘
+```
+
+Quanto maior a área visual:
+
+maior o espaço ocupado.
+
+---
+
+# Fase 10 — Otimização
+
+Adicionar:
+
+- Macrobenchmark;
+- Baseline Profiles;
+- profiling;
+- otimização de queries;
+- otimização de thumbnails;
+- otimização de memória.
+
+---
+
+# Fase 11 — Estabilidade
+
+Antes da V1:
+
+- corrigir crashes;
+- corrigir inconsistências;
+- revisar operações destrutivas;
+- testar bibliotecas grandes;
+- testar mídia corrompida;
+- testar permissões;
+- testar mudanças externas;
+- testar interrupções durante operações.
+
+---
+
+# V1.0 — Uso diário
+
+A V1 será considerada pronta quando possuir:
+
+- galeria rápida;
+- fotos;
+- vídeos;
+- agrupamento;
+- ordenação;
+- agrupamento + ordenação;
+- visualizador;
+- seleção múltipla;
+- informações de arquivo;
+- lixeira;
+- mover;
+- copiar;
+- renomear;
+- exclusão permanente segura;
+- análise por tamanho e período;
+- estabilidade suficiente para uso diário.
+
+---
+
+# Fora do escopo inicial
+
+Não priorizar antes da V1:
+
+- reconhecimento facial;
+- OCR;
+- pesquisa semântica;
+- IA generativa;
+- sincronização em nuvem;
+- edição avançada;
+- backup online;
+- filtros de imagem;
+- criação automática de álbuns por IA.
+
+Esses recursos serão avaliados após a base estar estável.
+
+---
+
+# Critério para avançar fases
+
+Uma fase só deve ser considerada concluída quando:
+
+- compila;
+- funciona no dispositivo físico;
+- não apresenta bugs críticos conhecidos;
+- alterações estão versionadas no Git;
+- documentação está atualizada;
+- principais fluxos foram testados.

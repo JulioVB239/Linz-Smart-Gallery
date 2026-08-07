@@ -1,0 +1,485 @@
+# Lins Smart Gallery — Arquitetura Técnica
+
+## 1. Objetivo
+
+O Lins Smart Gallery é uma galeria Android focada em:
+
+- alta velocidade de abertura e navegação;
+- organização eficiente de bibliotecas grandes;
+- ferramentas de gerenciamento de armazenamento;
+- segurança em operações sobre arquivos;
+- comportamento previsível;
+- baixa incidência de erros, arquivos fantasmas e inconsistências de indexação.
+
+A arquitetura deve priorizar estabilidade e desempenho antes da inclusão de funcionalidades avançadas como reconhecimento de imagem, OCR ou pesquisa por IA.
+
+---
+
+## 2. Stack principal
+
+### Plataforma
+
+- Android nativo
+- Kotlin
+
+### Interface
+
+- Jetpack Compose
+- Material 3
+
+### Arquitetura
+
+- MVVM
+- Repository Pattern
+- separação entre camada de dados, domínio e interface
+
+### Persistência local
+
+- Room
+
+### Indexação de mídia
+
+- Android MediaStore
+
+### Carregamento de imagens
+
+Candidato inicial:
+
+- Coil 3
+
+Alternativas a serem testadas:
+
+- `ContentResolver.loadThumbnail()`
+- Glide
+
+A escolha definitiva deverá ser feita através de benchmark no dispositivo real.
+
+### Paginação e listas
+
+- Paging 3
+- LazyVerticalGrid
+- LazyColumn quando necessário
+
+### Reprodução de vídeo
+
+- AndroidX Media3
+
+---
+
+# 3. Fonte de verdade
+
+O armazenamento real e o MediaStore serão considerados a fonte de verdade dos arquivos.
+
+O banco Room será utilizado como:
+
+- índice acelerador;
+- cache de metadados;
+- estrutura para agrupamentos;
+- estrutura para ordenações;
+- estrutura para análise de armazenamento.
+
+O banco local nunca poderá ser considerado autoridade suficiente para executar uma operação destrutiva.
+
+Antes de mover, excluir, renomear ou modificar um arquivo, a URI deverá ser validada novamente através do Android.
+
+---
+
+# 4. Fluxo principal de dados
+
+```text
+Armazenamento do dispositivo
+        ↓
+Android MediaStore
+        ↓
+MediaStoreDataSource
+        ↓
+MediaRepository
+        ↓
+Room / índice local
+        ↓
+ViewModel
+        ↓
+Jetpack Compose
+```
+
+---
+
+# 5. Primeira indexação
+
+Na primeira execução:
+
+1. solicitar permissões necessárias;
+2. consultar o MediaStore;
+3. coletar metadados;
+4. criar o índice local;
+5. exibir a galeria progressivamente;
+6. carregar somente miniaturas necessárias para a viewport.
+
+Não é permitido esperar o processamento completo de todas as miniaturas antes de mostrar a interface.
+
+---
+
+# 6. Inicializações seguintes
+
+Fluxo desejado:
+
+```text
+Abrir aplicativo
+      ↓
+Consultar índice Room
+      ↓
+Exibir galeria imediatamente
+      ↓
+Verificar alterações no MediaStore
+      ↓
+Sincronizar somente diferenças
+```
+
+A sincronização não deve bloquear a interface.
+
+---
+
+# 7. Sincronização incremental
+
+Usar mecanismos disponíveis no MediaStore para evitar reindexação completa.
+
+Prioridades:
+
+- `MediaStore.getVersion()`
+- `MediaStore.getGeneration()`
+- `GENERATION_ADDED`
+- `GENERATION_MODIFIED`
+- `ContentObserver`
+
+O objetivo é detectar apenas:
+
+- arquivos adicionados;
+- arquivos alterados;
+- arquivos removidos.
+
+Uma reindexação completa só deverá ocorrer quando houver motivo técnico real.
+
+---
+
+# 8. Modelo de mídia
+
+Estrutura inicial sugerida:
+
+```text
+MediaItem
+
+id
+contentUri
+displayName
+mimeType
+
+sizeBytes
+
+dateTaken
+dateAdded
+dateModified
+
+width
+height
+
+duration
+
+relativePath
+bucketId
+bucketName
+
+generationAdded
+generationModified
+
+isFavorite
+isTrashed
+```
+
+Campos poderão ser expandidos conforme a evolução do projeto.
+
+---
+
+# 9. Agrupamentos
+
+O aplicativo deverá suportar inicialmente agrupamentos por:
+
+- ano;
+- mês;
+- dia;
+- pasta;
+- álbum;
+- tipo de mídia.
+
+Agrupamentos posteriores poderão incluir:
+
+- extensão;
+- tamanho;
+- resolução;
+- duração;
+- origem.
+
+---
+
+# 10. Ordenação
+
+Ordenações iniciais:
+
+- mais recente;
+- mais antigo;
+- maior arquivo primeiro;
+- menor arquivo primeiro;
+- nome A–Z;
+- nome Z–A.
+
+Posteriormente:
+
+- resolução;
+- duração do vídeo;
+- data de modificação.
+
+O usuário deve poder combinar agrupamento e ordenação.
+
+Exemplo:
+
+```text
+Agrupar por mês
++
+ordenar internamente por tamanho
+```
+
+---
+
+# 11. Análise de armazenamento
+
+O aplicativo deverá permitir consultas agregadas.
+
+Exemplo:
+
+```text
+2026 — 64,2 GB
+
+2025 — 39,8 GB
+
+2024 — 18,7 GB
+```
+
+Dentro de um ano:
+
+```text
+Dezembro — 4,1 GB
+Novembro — 8,7 GB
+Outubro — 2,2 GB
+```
+
+Dentro de um mês:
+
+```text
+4,8 GB
+2,7 GB
+1,1 GB
+680 MB
+...
+```
+
+Esse módulo será uma das principais diferenças do aplicativo em relação a galerias tradicionais.
+
+---
+
+# 12. Carregamento de miniaturas
+
+A interface deve priorizar percepção de velocidade.
+
+Estratégia:
+
+```text
+viewport atual
++
+buffer de próximas mídias
++
+prefetch
+```
+
+Evitar:
+
+- carregar milhares de miniaturas de uma vez;
+- decodificar imagens em resolução original para a grid;
+- bloquear a interface aguardando thumbnails;
+- exibir grandes áreas vazias por longos períodos.
+
+---
+
+# 13. Cache
+
+Estrutura prevista:
+
+```text
+RAM
+ ↓
+cache em disco
+ ↓
+MediaStore / arquivo original
+```
+
+O cache deve ser tratado como descartável.
+
+Nenhum arquivo original dependerá do cache para existir ou ser localizado.
+
+---
+
+# 14. Paginação
+
+Grandes bibliotecas devem utilizar paginação.
+
+Objetivo:
+
+- reduzir uso de memória;
+- reduzir custo de consultas;
+- melhorar scroll;
+- manter desempenho em bibliotecas com dezenas de milhares de mídias.
+
+---
+
+# 15. Estrutura inicial de módulos
+
+```text
+app/
+
+data/
+├── mediastore/
+├── database/
+├── repository/
+└── cache/
+
+domain/
+├── model/
+├── usecase/
+└── validation/
+
+media/
+├── image/
+├── thumbnail/
+├── video/
+└── metadata/
+
+operations/
+├── trash/
+├── delete/
+├── move/
+├── copy/
+└── rename/
+
+safety/
+├── OperationValidator
+├── ConfirmationManager
+└── SessionSafetyManager
+
+ui/
+├── gallery/
+├── albums/
+├── viewer/
+├── cleaner/
+├── storage/
+└── settings/
+```
+
+A estrutura poderá ser convertida futuramente para módulos Gradle separados se o tamanho do projeto justificar.
+
+---
+
+# 16. Operações sobre arquivos
+
+Fluxo obrigatório:
+
+```text
+UI
+ ↓
+Use Case
+ ↓
+OperationValidator
+ ↓
+MediaRepository
+ ↓
+Android / MediaStore
+ ↓
+Resultado
+ ↓
+Atualização do índice
+```
+
+Nenhuma ViewModel ou tela poderá executar exclusão diretamente.
+
+---
+
+# 17. Permissões
+
+O aplicativo deverá lidar corretamente com:
+
+- acesso completo;
+- acesso parcial;
+- ausência de permissão.
+
+Permissões esperadas:
+
+- `READ_MEDIA_IMAGES`
+- `READ_MEDIA_VIDEO`
+
+Outras permissões somente deverão ser adicionadas quando houver necessidade concreta.
+
+Evitar permissões excessivas.
+
+---
+
+# 18. Desempenho
+
+Desempenho será requisito mensurável.
+
+Metas iniciais no dispositivo de referência:
+
+| Teste | Objetivo |
+|---|---:|
+| Exibir primeira interface | < 500 ms quando possível |
+| Galeria utilizável com índice existente | < 1 s |
+| Trocar ordenação | < 300 ms |
+| Abrir agrupamento | < 300 ms |
+| Selecionar 1.000 itens | sem travamento |
+| Scroll | sem jank perceptível |
+
+Esses valores são metas internas e deverão ser medidos em dispositivo real.
+
+---
+
+# 19. Benchmark
+
+Ferramentas previstas:
+
+- Android Studio Profiler
+- Macrobenchmark
+- Baseline Profiles
+- métricas de startup
+- uso de RAM
+- CPU
+- tempo de consulta
+- tempo de carregamento de thumbnail
+
+Testes deverão ser feitos com bibliotecas progressivamente maiores.
+
+Referências:
+
+```text
+10.000 mídias
+25.000 mídias
+50.000 mídias
+```
+
+---
+
+# 20. Regra de evolução
+
+A arquitetura deve favorecer código simples, verificável e testável.
+
+Novas funcionalidades devem entrar apenas quando:
+
+- a base atual estiver estável;
+- não houver regressões graves;
+- benchmarks permanecerem aceitáveis;
+- operações de arquivo continuarem seguras.
