@@ -2,5 +2,30 @@
 <resources>
     <string name="app_name">LINZ Smart Gallery</string>
     <string name="technical_preview">Technical Preview</string>
+    <string name="library_title">Biblioteca</string>
+    <string name="checking_access">Verificando acesso…</string>
+    <string name="analyzing_library">Analisando biblioteca…</string>
+    <string name="permission_title">Acesso à biblioteca</string>
+    <string name="permission_description">Para contar e analisar as fotos e os vídeos disponíveis, permita acesso à biblioteca. O aplicativo fará somente leitura.</string>
+    <string name="allow_library_access">Permitir acesso à biblioteca</string>
+    <string name="access_denied_title">Acesso não autorizado</string>
+    <string name="access_denied_description">Sem acesso, nenhuma mídia é consultada. Você pode tentar novamente ou alterar a permissão nas configurações do aplicativo.</string>
+    <string name="try_permission_again">Tentar novamente</string>
+    <string name="open_app_settings">Abrir configurações do aplicativo</string>
+    <string name="library_access">Acesso à biblioteca</string>
+    <string name="access_full">Completo</string>
+    <string name="access_partial">Parcial</string>
+    <string name="access_denied">Não autorizado</string>
+    <string name="images">Imagens</string>
+    <string name="videos">Vídeos</string>
+    <string name="total">Total</string>
+    <string name="refresh_library">Atualizar biblioteca</string>
+    <string name="manage_available_media">Gerenciar mídias disponíveis</string>
+    <string name="empty_library">Nenhuma mídia está disponível com o acesso atual.</string>
+    <string name="diagnostics">Diagnóstico</string>
+    <string name="scan_duration">Última consulta: %1$d ms</string>
+    <string name="unknown_size_items">Itens sem tamanho conhecido: %1$s</string>
+    <string name="error_title">Não foi possível analisar a biblioteca</string>
+    <string name="try_again">Tentar novamente</string>
 </resources>
 

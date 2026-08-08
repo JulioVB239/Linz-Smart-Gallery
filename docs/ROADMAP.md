@@ -43,6 +43,8 @@ Lins Smart Gallery abre no celular.
 
 ## 0.2 — Permissões
 
+Status em 2026-08-07: implementação concluída e validada por build, testes unitários e lint. Teste em dispositivo físico pendente por ausência de dispositivo via ADB.
+
 Implementar:
 
 - acesso a imagens;
@@ -57,6 +59,8 @@ O aplicativo conhece corretamente o nível de acesso disponível.
 ---
 
 ## 0.3 — MediaStore
+
+Status em 2026-08-07: consulta em lote somente leitura implementada para imagens e vídeos, com metadados e estatísticas agregadas. Build, testes unitários e lint concluídos; números reais e tempo no dispositivo pendentes por ausência de dispositivo via ADB.
 
 Consultar:
 

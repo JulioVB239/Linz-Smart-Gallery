@@ -483,3 +483,33 @@ Novas funcionalidades devem entrar apenas quando:
 - não houver regressões graves;
 - benchmarks permanecerem aceitáveis;
 - operações de arquivo continuarem seguras.
+
+---
+
+# 21. Implementação técnica das fases 0.2 e 0.3
+
+Durante o laboratório técnico, antes da introdução do Room, o fluxo implementado é:
+
+```text
+Jetpack Compose
+      ↓
+MediaLibraryViewModel
+      ↓
+MediaRepository
+      ↓
+MediaStoreDataSource
+      ↓
+ContentResolver / MediaStore
+```
+
+O `MediaPermissionManager` concentra as diferenças de permissão entre versões do Android e expõe à interface um estado simples de acesso completo, parcial ou negado.
+
+A consulta inicial é estritamente somente leitura e utiliza no máximo duas queries em lote: uma para imagens e outra para vídeos. As projeções são explícitas. Não são abertos streams, arquivos, thumbnails ou metadados EXIF individualmente.
+
+Datas são normalizadas na fronteira do `MediaStoreDataSource`:
+
+- `DATE_ADDED`: segundos Unix convertidos para milissegundos;
+- `DATE_MODIFIED`: segundos Unix convertidos para milissegundos;
+- `DATE_TAKEN`: mantido em milissegundos Unix.
+
+Tamanhos ausentes permanecem desconhecidos (`null`) no modelo e são contabilizados separadamente. Eles não são inventados como zero. O Room, a sincronização incremental e o `ContentObserver` permanecem fora desta fase.
