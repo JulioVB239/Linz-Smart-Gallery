@@ -96,6 +96,7 @@ private fun MediaLibraryScreen(
                 benchmarkTracker = benchmarkTracker,
                 onRefresh = onRefresh,
                 onManagePartialAccess = onRequestPermissions,
+                isSyncing = uiState.isSyncing,
                 modifier = Modifier.padding(innerPadding),
             )
 
@@ -110,6 +111,10 @@ private fun MediaLibraryScreen(
                 )
                 Spacer(Modifier.height(20.dp))
                 Button(onClick = onRefresh) { Text(stringResource(R.string.refresh_library)) }
+                if (uiState.isSyncing) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.syncing_library))
+                }
             }
 
             MediaLibraryUiState.PermissionRequired -> StateColumn(Modifier.padding(innerPadding)) {
@@ -161,6 +166,7 @@ private fun GalleryGrid(
     benchmarkTracker: GalleryBenchmarkTracker,
     onRefresh: () -> Unit,
     onManagePartialAccess: () -> Unit,
+    isSyncing: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
@@ -190,6 +196,7 @@ private fun GalleryGrid(
                 snapshot = snapshot,
                 onRefresh = onRefresh,
                 onManagePartialAccess = onManagePartialAccess,
+                isSyncing = isSyncing,
             )
         }
         items(
@@ -217,6 +224,7 @@ private fun GalleryHeader(
     snapshot: MediaLibrarySnapshot,
     onRefresh: () -> Unit,
     onManagePartialAccess: () -> Unit,
+    isSyncing: Boolean,
 ) {
     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) {
         AppTitle()
@@ -225,6 +233,13 @@ private fun GalleryHeader(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
+        if (isSyncing) {
+            Text(
+                text = stringResource(R.string.syncing_library),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),

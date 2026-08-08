@@ -10,9 +10,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import com.linz.smartgallery.data.mediastore.MediaStoreDataSource
-import com.linz.smartgallery.data.local.LocalMediaDataSource
-import com.linz.smartgallery.data.repository.MediaRepository
 import com.linz.smartgallery.media.permission.MediaPermissionManager
 import com.linz.smartgallery.ui.LinzSmartGalleryApp
 import com.linz.smartgallery.ui.gallery.GalleryBenchmarkTracker
@@ -36,12 +33,7 @@ class MainActivity : ComponentActivity() {
     private val mediaLibraryViewModel: MediaLibraryViewModel by viewModels {
         MediaLibraryViewModel.Factory(
             permissionManager = permissionManager,
-            repository = MediaRepository(
-                dataSource = MediaStoreDataSource(contentResolver),
-                localDataSource = LocalMediaDataSource(
-                    (application as LinzApplication).mediaDatabase,
-                ),
-            ),
+            repository = (application as LinzApplication).mediaRepository,
         )
     }
 

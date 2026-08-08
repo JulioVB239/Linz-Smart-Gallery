@@ -19,11 +19,13 @@ sealed interface MediaLibraryUiState {
     data class Success(
         val permissionStatus: MediaPermissionStatus,
         val snapshot: MediaLibrarySnapshot,
+        val isSyncing: Boolean = false,
     ) : MediaLibraryUiState
 
     data class Empty(
         val permissionStatus: MediaPermissionStatus,
         val snapshot: MediaLibrarySnapshot,
+        val isSyncing: Boolean = false,
     ) : MediaLibraryUiState
 
     data class Error(

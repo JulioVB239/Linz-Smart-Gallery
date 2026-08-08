@@ -6,6 +6,16 @@ import androidx.room.Upsert
 
 data class MediaKeyRow(val mediaType: String, val id: Long, val contentUri: String)
 
+data class MediaGridRow(
+    val id: Long,
+    val contentUri: String,
+    val displayName: String?,
+    val mimeType: String?,
+    val mediaType: String,
+    val durationMs: Long?,
+    val effectiveDateMillis: Long?,
+)
+
 data class MediaAggregateRow(
     val imageCount: Long,
     val videoCount: Long,
@@ -22,6 +32,12 @@ interface MediaDao {
 
     @Query("SELECT * FROM media ORDER BY effectiveDateMillis DESC, id DESC")
     suspend fun getAllOrdered(): List<MediaEntity>
+
+    @Query(
+        "SELECT id, contentUri, displayName, mimeType, mediaType, durationMs, effectiveDateMillis " +
+            "FROM media ORDER BY effectiveDateMillis DESC, id DESC",
+    )
+    suspend fun getGridOrdered(): List<MediaGridRow>
 
     @Query("SELECT COUNT(*) FROM media")
     suspend fun count(): Long

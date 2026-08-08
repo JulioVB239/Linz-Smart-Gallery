@@ -76,6 +76,18 @@ O fluxo de primeira população consulta imagens e vídeos em dois lotes, mapeia
 
 ---
 
+# 2.2. Fast start e sincronização incremental das fases 1.2/1.3
+
+Quando há estado de sincronização confiável e compatível com o escopo atual de permissão, a abertura consulta uma projeção Room enxuta para a grid (`id`, URI, nome, MIME, tipo, duração e data efetiva) e a agregação SQL. Todos os metadados completos continuam persistidos na `MediaEntity`; a projeção reduz somente a materialização do caminho crítico. A grid antiga permanece disponível enquanto a verificação do MediaStore acontece em background.
+
+O estado privado de sincronização persiste versão do MediaStore, geração observada, escopo de acesso, status e timestamp diagnóstico. Mudança de versão, geração regressiva, estado ausente/incompleto, banco vazio ou mudança de escopo força full sync. Na API 30+, uma geração maior consulta itens com `GENERATION_MODIFIED` superior à geração anterior e compara uma projeção leve de URIs para detectar referências removidas. Na API 29, onde geração não está disponível, a estratégia conservadora é full sync. O estado só é confirmado após a transação Room terminar.
+
+`ContentObserver` observa as coleções oficiais de imagens e vídeos. Eventos são coalescidos por 1,5 s e encaminhados ao mesmo sincronizador protegido por `Mutex`; não há duas escritas concorrentes. Alterações pequenas são aplicadas em uma transação curta e mescladas no snapshot em memória. Remover uma referência do Room nunca exclui a mídia correspondente.
+
+No Moto G 5G Plus/API 30 com 34.034 mídias, cold start repetido com índice existente registrou: Activity 1.119 ms, leitura Room 640 ms, dados 653 ms, primeira thumbnail 742 ms e viewport 850 ms. Retorno quente preservando o processo: 91 ms. Sync sem mudanças: 7 ms. Uma adição externa descartável levou 711 ms e uma remoção externa da mesma mídia levou 656 ms. Em scroll comparável de 989 frames: 1,62% de jank, p95 11 ms, p99 25 ms e zero missed vsync.
+
+---
+
 # 3. Fonte de verdade
 
 O armazenamento real e o MediaStore serão considerados a fonte de verdade dos arquivos.

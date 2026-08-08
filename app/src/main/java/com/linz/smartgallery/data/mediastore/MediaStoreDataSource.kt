@@ -2,41 +2,82 @@ package com.linz.smartgallery.data.mediastore
 
 import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.Context
+import android.database.ContentObserver
 import android.database.Cursor
 import android.net.Uri
 import android.provider.MediaStore
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.linz.smartgallery.domain.model.MediaItem
 import com.linz.smartgallery.domain.model.MediaType
 import com.linz.smartgallery.domain.util.unixMillisOrNull
 import com.linz.smartgallery.domain.util.unixSecondsToMillisOrNull
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+
+data class MediaStoreKey(val contentUri: String)
 
 class MediaStoreDataSource(
-    private val contentResolver: ContentResolver,
+    context: Context,
 ) {
-    fun queryImages(): List<MediaItem> = queryCollection(
+    private val appContext = context.applicationContext
+    private val contentResolver: ContentResolver = appContext.contentResolver
+
+    fun queryImages(minGenerationExclusive: Long? = null): List<MediaItem> = queryCollection(
         collectionUri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
         mediaType = MediaType.IMAGE,
         projection = projectionFor(MediaType.IMAGE),
+        minGenerationExclusive = minGenerationExclusive,
     )
 
-    fun queryVideos(): List<MediaItem> = queryCollection(
+    fun queryVideos(minGenerationExclusive: Long? = null): List<MediaItem> = queryCollection(
         collectionUri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
         mediaType = MediaType.VIDEO,
         projection = projectionFor(MediaType.VIDEO),
+        minGenerationExclusive = minGenerationExclusive,
     )
+
+    fun currentVersion(): String = MediaStore.getVersion(appContext, MediaStore.VOLUME_EXTERNAL)
+
+    fun currentGeneration(): Long? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        MediaStore.getGeneration(appContext, MediaStore.VOLUME_EXTERNAL)
+    } else {
+        null
+    }
+
+    fun queryKeys(readImages: Boolean, readVideos: Boolean): Set<MediaStoreKey> = buildSet {
+        if (readImages) addAll(queryCollectionKeys(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)))
+        if (readVideos) addAll(queryCollectionKeys(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)))
+    }
+
+    fun observeChanges(): Flow<Unit> = callbackFlow {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                trySend(Unit)
+            }
+        }
+        val imageUri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val videoUri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        contentResolver.registerContentObserver(imageUri, true, observer)
+        contentResolver.registerContentObserver(videoUri, true, observer)
+        awaitClose { contentResolver.unregisterContentObserver(observer) }
+    }
 
     private fun queryCollection(
         collectionUri: Uri,
         mediaType: MediaType,
         projection: Array<String>,
+        minGenerationExclusive: Long?,
     ): List<MediaItem> {
         val cursor = try {
-            query(collectionUri, projection)
+            query(collectionUri, projection, minGenerationExclusive)
         } catch (exception: IllegalArgumentException) {
             Log.w(TAG, "Optional MediaStore columns unavailable; using core projection", exception)
-            query(collectionUri, coreProjection)
+            query(collectionUri, coreProjection, null)
         } ?: error("MediaStore returned a null cursor for $mediaType")
 
         return cursor.use { mediaCursor ->
@@ -55,14 +96,44 @@ class MediaStoreDataSource(
         }
     }
 
-    private fun query(collectionUri: Uri, projection: Array<String>): Cursor? =
+    private fun query(
+        collectionUri: Uri,
+        projection: Array<String>,
+        minGenerationExclusive: Long?,
+    ): Cursor? =
         contentResolver.query(
             collectionUri,
             projection,
-            null,
-            null,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && minGenerationExclusive != null) {
+                "${MediaStore.MediaColumns.GENERATION_MODIFIED} > ?"
+            } else {
+                null
+            },
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && minGenerationExclusive != null) {
+                arrayOf(minGenerationExclusive.toString())
+            } else {
+                null
+            },
             "${MediaStore.MediaColumns.DATE_ADDED} DESC",
         )
+
+    private fun queryCollectionKeys(collectionUri: Uri): Set<MediaStoreKey> {
+        val cursor = contentResolver.query(
+            collectionUri,
+            arrayOf(MediaStore.MediaColumns._ID),
+            null,
+            null,
+            null,
+        ) ?: error("MediaStore returned a null cursor while reading keys")
+        return cursor.use {
+            val idColumn = it.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            buildSet(it.count.coerceAtLeast(0)) {
+                while (it.moveToNext()) {
+                    add(MediaStoreKey(ContentUris.withAppendedId(collectionUri, it.getLong(idColumn)).toString()))
+                }
+            }
+        }
+    }
 
     private fun mapCurrentRow(
         cursor: Cursor,

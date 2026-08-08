@@ -1,13 +1,23 @@
 package com.linz.smartgallery.data.local
 
+import android.net.Uri
 import androidx.room.withTransaction
 import com.linz.smartgallery.domain.model.MediaItem
 import com.linz.smartgallery.domain.model.MediaLibraryStats
+import com.linz.smartgallery.domain.model.MediaType
 
 data class LocalIndexWriteMetrics(
     val mappingMillis: Long,
     val writeMillis: Long,
 )
+
+data class IncrementalWriteMetrics(
+    val changedCount: Int,
+    val removedContentUris: Set<String>,
+    val writeMillis: Long,
+) {
+    val removedCount: Int get() = removedContentUris.size
+}
 
 class LocalMediaDataSource(private val database: MediaDatabase) {
     private val dao = database.mediaDao()
@@ -15,6 +25,29 @@ class LocalMediaDataSource(private val database: MediaDatabase) {
     suspend fun count(): Long = dao.count()
 
     suspend fun getAllOrdered(): List<MediaItem> = dao.getAllOrdered().map(MediaEntity::toDomain)
+
+    suspend fun getGridOrdered(): List<MediaItem> = dao.getGridOrdered().map { row ->
+        MediaItem(
+            id = row.id,
+            uri = Uri.parse(row.contentUri),
+            displayName = row.displayName,
+            mimeType = row.mimeType,
+            mediaType = MediaType.valueOf(row.mediaType),
+            sizeBytes = null,
+            dateAddedMillis = null,
+            dateModifiedMillis = null,
+            // Preserve the normalized sort key in the lightweight grid projection.
+            dateTakenMillis = row.effectiveDateMillis,
+            width = null,
+            height = null,
+            durationMs = row.durationMs,
+            relativePath = null,
+            bucketId = null,
+            bucketName = null,
+        )
+    }
+
+    suspend fun getAllContentUris(): Set<String> = dao.getAllKeys().mapTo(mutableSetOf()) { it.contentUri }
 
     suspend fun getStats(): MediaLibraryStats = dao.aggregate().let { aggregate ->
         MediaLibraryStats(
@@ -43,5 +76,23 @@ class LocalMediaDataSource(private val database: MediaDatabase) {
 
     suspend fun deleteByContentUris(contentUris: Collection<String>) {
         contentUris.chunked(500).forEach { chunk -> dao.deleteByContentUris(chunk) }
+    }
+
+    suspend fun applyIncremental(
+        changedItems: List<MediaItem>,
+        currentContentUris: Set<String>,
+    ): IncrementalWriteMetrics {
+        val entities = changedItems.map(MediaItem::toEntity)
+        val removedUris = getAllContentUris() - currentContentUris
+        val startedAt = System.nanoTime()
+        database.withTransaction {
+            entities.chunked(1_000).forEach { dao.upsertAll(it) }
+            removedUris.chunked(500).forEach { dao.deleteByContentUris(it) }
+        }
+        return IncrementalWriteMetrics(
+            changedCount = entities.size,
+            removedContentUris = removedUris,
+            writeMillis = (System.nanoTime() - startedAt) / 1_000_000L,
+        )
     }
 }
