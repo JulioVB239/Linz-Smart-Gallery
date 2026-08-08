@@ -104,6 +104,12 @@ Vídeos usam AndroidX Media3 1.10.1 e `ExoPlayer`. Somente a página ativa possu
 
 No Moto G 5G Plus/API 30, abrir um vídeo até compor o visualizador levou 335 ms e o primeiro frame 551 ms em uma medição representativa. Durante navegação entre três vídeos e uma imagem, somente um player permaneceu ativo. No vídeo, foram medidos 184.429 KB de PSS e 300.808 KB de RSS; na imagem ampliada com detalhes, 209.134 KB de PSS e 326.752 KB de RSS.
 
+# 2.5. Seleção somente leitura da fase 4
+
+A seleção é estado efêmero da interface, identificado pela chave estável formada por tipo de mídia e ID. Long press inicia o modo, toques alternam itens, e ações explícitas selecionam o grupo atual ou toda a lista organizada. O estado é reconciliado quando o snapshot muda, evitando manter referências que já desapareceram do índice.
+
+O resumo usa `Long` para somar apenas tamanhos conhecidos e informa separadamente itens sem tamanho. A seleção não abre URIs, não consulta arquivos individualmente e não oferece compartilhar, excluir, mover, copiar ou renomear. Selecionar 34.034 referências e um grupo anual com 10.086 referências foi validado no Moto/API 30; a seleção completa exibiu 68,1 GB conhecidos. Com cache aquecido, o roteiro final de scroll registrou 0,37% de jank em 1.094 frames, p95 de 11 ms, p99 de 15 ms e zero missed vsync.
+
 # 3. Fonte de verdade
 
 O armazenamento real e o MediaStore serão considerados a fonte de verdade dos arquivos.

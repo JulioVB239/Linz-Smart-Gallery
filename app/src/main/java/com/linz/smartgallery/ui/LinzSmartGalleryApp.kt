@@ -1,7 +1,8 @@
 package com.linz.smartgallery.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +58,7 @@ import com.linz.smartgallery.domain.gallery.OrganizedGallery
 import com.linz.smartgallery.domain.gallery.SortingMode
 import com.linz.smartgallery.domain.util.formatBytes
 import com.linz.smartgallery.domain.util.formatDuration
+import com.linz.smartgallery.domain.selection.calculateSelectionSummary
 import com.linz.smartgallery.media.permission.MediaAccessLevel
 import com.linz.smartgallery.media.permission.MediaPermissionStatus
 import com.linz.smartgallery.media.thumbnail.ThumbnailLoader
@@ -79,7 +82,14 @@ fun LinzSmartGalleryApp(
     val gridState = rememberLazyGridState()
     var viewerIndex by rememberSaveable { mutableIntStateOf(-1) }
     var viewerRequestedAt by remember { mutableLongStateOf(0L) }
+    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val success = uiState as? MediaLibraryUiState.Success
+    LaunchedEffect(success?.organization?.orderedItems) {
+        val availableKeys = success?.organization?.orderedItems
+            ?.mapTo(HashSet(), ::mediaKey)
+            .orEmpty()
+        selectedKeys = selectedKeys.intersect(availableKeys)
+    }
     if (success != null && viewerIndex in success.organization.orderedItems.indices) {
         MediaViewer(
             items = success.organization.orderedItems,
@@ -105,6 +115,25 @@ fun LinzSmartGalleryApp(
                 ?.organization?.orderedItems?.indexOfFirst { it.mediaType == item.mediaType && it.id == item.id }
                 ?: -1
         },
+        selectedKeys = selectedKeys,
+        onToggleSelection = { item ->
+            val startedAt = System.nanoTime()
+            val key = mediaKey(item)
+            selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+            android.util.Log.i(SELECTION_TAG, "Selection updated: count=${selectedKeys.size}, model=${elapsedMillis(startedAt)} ms")
+        },
+        onSelectAll = {
+            val startedAt = System.nanoTime()
+            selectedKeys = (uiState as? MediaLibraryUiState.Success)
+                ?.organization?.orderedItems?.mapTo(LinkedHashSet(), ::mediaKey).orEmpty()
+            android.util.Log.i(SELECTION_TAG, "All media selected: count=${selectedKeys.size}, model=${elapsedMillis(startedAt)} ms")
+        },
+        onSelectGroup = { group ->
+            val startedAt = System.nanoTime()
+            selectedKeys = selectedKeys + group.items.map(::mediaKey)
+            android.util.Log.i(SELECTION_TAG, "Group selected: count=${group.items.size}, total=${selectedKeys.size}, model=${elapsedMillis(startedAt)} ms")
+        },
+        onClearSelection = { selectedKeys = emptySet() },
         modifier = modifier,
     )
 }
@@ -121,6 +150,11 @@ private fun MediaLibraryScreen(
     onSortingChanged: (SortingMode) -> Unit,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     onOpenMedia: (MediaItem) -> Unit,
+    selectedKeys: Set<String>,
+    onToggleSelection: (MediaItem) -> Unit,
+    onSelectAll: () -> Unit,
+    onSelectGroup: (MediaGroup) -> Unit,
+    onClearSelection: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(modifier = modifier) { innerPadding ->
@@ -138,6 +172,11 @@ private fun MediaLibraryScreen(
                 onSortingChanged = onSortingChanged,
                 gridState = gridState,
                 onOpenMedia = onOpenMedia,
+                selectedKeys = selectedKeys,
+                onToggleSelection = onToggleSelection,
+                onSelectAll = onSelectAll,
+                onSelectGroup = onSelectGroup,
+                onClearSelection = onClearSelection,
                 modifier = Modifier.padding(innerPadding),
             )
 
@@ -213,8 +252,21 @@ private fun GalleryGrid(
     onSortingChanged: (SortingMode) -> Unit,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     onOpenMedia: (MediaItem) -> Unit,
+    selectedKeys: Set<String>,
+    onToggleSelection: (MediaItem) -> Unit,
+    onSelectAll: () -> Unit,
+    onSelectGroup: (MediaGroup) -> Unit,
+    onClearSelection: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val selectionSummary = remember(selectedKeys, organization.orderedItems) {
+        calculateSelectionSummary(
+            organization.orderedItems.asSequence()
+                .filter { mediaKey(it) in selectedKeys }
+                .map(MediaItem::sizeBytes)
+                .asIterable(),
+        )
+    }
     LaunchedEffect(organization.orderedItems) {
         benchmarkTracker.onFirstData(organization.orderedItems.size)
     }
@@ -246,12 +298,15 @@ private fun GalleryGrid(
                 sortingMode = organization.sortingMode,
                 onGroupingChanged = onGroupingChanged,
                 onSortingChanged = onSortingChanged,
+                selectionSummary = selectionSummary,
+                onSelectAll = onSelectAll,
+                onClearSelection = onClearSelection,
             )
         }
         organization.groups.forEach { group ->
             if (organization.groupingMode != GroupingMode.NONE) {
                 item(key = "group:${group.key}", span = { GridItemSpan(maxLineSpan) }) {
-                    GroupHeader(group)
+                    GroupHeader(group, selectedKeys, onSelectGroup)
                 }
             }
             items(
@@ -264,7 +319,12 @@ private fun GalleryGrid(
                     thumbnailLoader = thumbnailLoader,
                     onThumbnailLoaded = { benchmarkTracker.onThumbnailLoaded(mediaKey(media)) },
                     onThumbnailFailed = { benchmarkTracker.onThumbnailFailed(mediaKey(media)) },
-                    onClick = { onOpenMedia(media) },
+                    selected = mediaKey(media) in selectedKeys,
+                    selectionActive = selectedKeys.isNotEmpty(),
+                    onClick = {
+                        if (selectedKeys.isEmpty()) onOpenMedia(media) else onToggleSelection(media)
+                    },
+                    onLongClick = { onToggleSelection(media) },
                 )
             }
         }
@@ -282,8 +342,15 @@ private fun GalleryHeader(
     sortingMode: SortingMode,
     onGroupingChanged: (GroupingMode) -> Unit,
     onSortingChanged: (SortingMode) -> Unit,
+    selectionSummary: com.linz.smartgallery.domain.selection.SelectionSummary,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
 ) {
     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) {
+        if (selectionSummary.count > 0) {
+            SelectionBar(selectionSummary, onSelectAll, onClearSelection)
+            Spacer(Modifier.height(12.dp))
+        }
         AppTitle()
         Text(
             text = stringResource(R.string.media_count, formatCount(snapshot.stats.totalCount)),
@@ -340,6 +407,36 @@ private fun GalleryHeader(
 }
 
 @Composable
+private fun SelectionBar(
+    summary: com.linz.smartgallery.domain.selection.SelectionSummary,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.medium)
+            .padding(12.dp),
+    ) {
+        Text(
+            "${formatCount(summary.count.toLong())} selecionados · ${formatBytes(summary.knownSizeBytes)}",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (summary.unknownSizeCount > 0) {
+            Text(
+                "${formatCount(summary.unknownSizeCount.toLong())} sem tamanho conhecido",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onSelectAll) { Text("Selecionar tudo") }
+            OutlinedButton(onClick = onClearSelection) { Text("Limpar") }
+        }
+    }
+}
+
+@Composable
 private fun GalleryOrganizationControls(
     groupingMode: GroupingMode,
     sortingMode: SortingMode,
@@ -379,18 +476,33 @@ private fun GalleryOrganizationControls(
 }
 
 @Composable
-private fun GroupHeader(group: MediaGroup) {
+private fun GroupHeader(
+    group: MediaGroup,
+    selectedKeys: Set<String>,
+    onSelectGroup: (MediaGroup) -> Unit,
+) {
+    val selectedCount = remember(selectedKeys, group.items) {
+        group.items.count { mediaKey(it) in selectedKeys }
+    }
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(group.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(
-            "${formatCount(group.items.size.toLong())} itens · ${formatBytes(group.totalSizeBytes)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                "${formatCount(group.items.size.toLong())} itens · ${formatBytes(group.totalSizeBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = { onSelectGroup(group) },
+                enabled = selectedCount < group.items.size,
+            ) {
+                Text(if (selectedCount == 0) "Selecionar grupo" else "$selectedCount selecionados")
+            }
+        }
     }
 }
 
@@ -411,13 +523,17 @@ private fun sortingLabel(mode: SortingMode): String = when (mode) {
     SortingMode.NAME_DESC -> "Nome Z–A"
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaCell(
     item: MediaItem,
     thumbnailLoader: ThumbnailLoader,
     onThumbnailLoaded: () -> Unit,
     onThumbnailFailed: () -> Unit,
+    selected: Boolean,
+    selectionActive: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     var requestedSizePx by remember { mutableIntStateOf(0) }
     val durationLabel = remember(item.durationMs) {
@@ -426,7 +542,7 @@ private fun MediaCell(
     Box(
         modifier = Modifier
             .aspectRatio(1f)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .onSizeChanged { requestedSizePx = minOf(it.width, it.height) }
             .clip(MaterialTheme.shapes.extraSmall),
     ) {
@@ -465,6 +581,31 @@ private fun MediaCell(
                     )
                 }
             }
+        }
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
+            )
+            Text(
+                text = "✓",
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+                    .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                color = MaterialTheme.colorScheme.onPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        } else if (selectionActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .background(Color.Black.copy(alpha = 0.35f), MaterialTheme.shapes.extraSmall)
+                    .padding(6.dp),
+            )
         }
     }
 }
@@ -562,3 +703,7 @@ private fun formatCount(count: Long): String = NumberFormat.getIntegerInstance()
 private fun mediaKey(item: MediaItem): String = "$MEDIA_KEY_PREFIX${item.mediaType}:${item.id}"
 
 private const val MEDIA_KEY_PREFIX = "media:"
+private const val SELECTION_TAG = "MediaSelection"
+
+private fun elapsedMillis(startedAtNanos: Long): Long =
+    (System.nanoTime() - startedAtNanos) / 1_000_000L

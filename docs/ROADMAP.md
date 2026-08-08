@@ -292,6 +292,12 @@ Selecionar todo março de 2025
 
 ---
 
+## Registro da fase 4
+
+Status em 2026-08-08: concluída e validada no Moto G 5G Plus/API 30. Long press inicia seleção; toques alternam itens; contador e tamanho conhecido total são atualizados; há seleção total, limpeza e seleção de grupo inteiro. Foram testados 1 item, um grupo de 2, um grupo anual de 10.086 e todos os 34.034 itens (68,1 GB conhecidos), sem travamento ou operação sobre mídia. Seleção por intervalo, inversão e compartilhamento ficaram fora desta entrega. Testes unitários, build e lint passaram.
+
+---
+
 # Fase 5 — Lixeira
 
 Primeira operação destrutiva do projeto.
