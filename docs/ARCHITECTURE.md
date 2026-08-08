@@ -66,6 +66,16 @@ A escolha definitiva deverá ser feita através de benchmark no dispositivo real
 
 ---
 
+# 2.1. Índice persistente da fase 1.1
+
+O índice acelerador é implementado com Room 2.8.4 e geração de código via KSP 2.3.9. O `MediaStore` permanece como fonte de verdade; o banco `linz-media-index.db` é armazenamento privado e descartável de metadados, sem bitmaps ou bytes das mídias.
+
+`MediaEntity` usa a combinação de tipo e ID como chave primária e persiste URI, tipo MIME, tamanho conhecido, datas normalizadas, data efetiva, dimensões, duração, pasta e gerações do MediaStore. Há índices SQL em `effectiveDate`, `mediaType`, `sizeBytes`, `bucketId` e `generationModified`. O DAO fornece upsert em lote, leitura ordenada, contagem/agregação, busca e remoção exclusivamente de referências locais.
+
+O fluxo de primeira população consulta imagens e vídeos em dois lotes, mapeia fora de transação e executa uma transação Room curta para substituir o índice com upserts em lotes. No Moto G 5G Plus/API 30, 34.034 itens foram indexados em 4.013 ms: 1.308 ms de consulta, 32 ms de mapeamento e 2.661 ms de escrita. O banco e seus arquivos WAL/SHM ocuparam aproximadamente 21,8 MB imediatamente após a primeira população. Essa medição é de bootstrap; a retirada da consulta completa do caminho crítico é responsabilidade das fases 1.2/1.3.
+
+---
+
 # 3. Fonte de verdade
 
 O armazenamento real e o MediaStore serão considerados a fonte de verdade dos arquivos.

@@ -465,6 +465,12 @@ A V1 será considerada pronta quando possuir:
 
 ---
 
+# Registro da fase 1.1
+
+Status em 2026-08-07: concluída e validada no Moto G 5G Plus/API 30. Room 2.8.4/KSP 2.3.9 persiste 34.034 metadados em armazenamento privado, com índices, upsert em lote, ordenação, agregação e remoção somente de referências locais. A primeira população mediu 1.308 ms de MediaStore, 32 ms de mapeamento, 2.661 ms de escrita e 4.013 ms no total. Build, 3 testes instrumentados, testes unitários e lint passaram.
+
+---
+
 # Fora do escopo inicial
 
 Não priorizar antes da V1:

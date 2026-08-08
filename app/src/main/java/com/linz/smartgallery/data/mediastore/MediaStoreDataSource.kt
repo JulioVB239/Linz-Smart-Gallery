@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.database.Cursor
 import android.net.Uri
 import android.provider.MediaStore
+import android.os.Build
 import android.util.Log
 import com.linz.smartgallery.domain.model.MediaItem
 import com.linz.smartgallery.domain.model.MediaType
@@ -17,13 +18,13 @@ class MediaStoreDataSource(
     fun queryImages(): List<MediaItem> = queryCollection(
         collectionUri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
         mediaType = MediaType.IMAGE,
-        projection = commonProjection,
+        projection = projectionFor(MediaType.IMAGE),
     )
 
     fun queryVideos(): List<MediaItem> = queryCollection(
         collectionUri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
         mediaType = MediaType.VIDEO,
-        projection = commonProjection + MediaStore.MediaColumns.DURATION,
+        projection = projectionFor(MediaType.VIDEO),
     )
 
     private fun queryCollection(
@@ -90,6 +91,8 @@ class MediaStoreDataSource(
             relativePath = cursor.stringOrNull(columns.relativePath),
             bucketId = cursor.stringOrNull(columns.bucketId),
             bucketName = cursor.stringOrNull(columns.bucketName),
+            generationAdded = cursor.nonNegativeLongOrNull(columns.generationAdded),
+            generationModified = cursor.nonNegativeLongOrNull(columns.generationModified),
         )
     }
 
@@ -107,6 +110,8 @@ class MediaStoreDataSource(
         val relativePath = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
         val bucketId = cursor.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_ID)
         val bucketName = cursor.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
+        val generationAdded = cursor.getColumnIndex(MediaStore.MediaColumns.GENERATION_ADDED)
+        val generationModified = cursor.getColumnIndex(MediaStore.MediaColumns.GENERATION_MODIFIED)
     }
 
     private companion object {
@@ -129,6 +134,17 @@ class MediaStoreDataSource(
             MediaStore.Images.ImageColumns.BUCKET_ID,
             MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME,
         )
+
+        fun projectionFor(mediaType: MediaType): Array<String> = commonProjection +
+            (if (mediaType == MediaType.VIDEO) arrayOf(MediaStore.MediaColumns.DURATION) else emptyArray()) +
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                arrayOf(
+                    MediaStore.MediaColumns.GENERATION_ADDED,
+                    MediaStore.MediaColumns.GENERATION_MODIFIED,
+                )
+            } else {
+                emptyArray()
+            })
     }
 }
 

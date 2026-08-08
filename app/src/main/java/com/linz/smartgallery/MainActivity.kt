@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import com.linz.smartgallery.data.mediastore.MediaStoreDataSource
+import com.linz.smartgallery.data.local.LocalMediaDataSource
 import com.linz.smartgallery.data.repository.MediaRepository
 import com.linz.smartgallery.media.permission.MediaPermissionManager
 import com.linz.smartgallery.ui.LinzSmartGalleryApp
@@ -37,6 +38,9 @@ class MainActivity : ComponentActivity() {
             permissionManager = permissionManager,
             repository = MediaRepository(
                 dataSource = MediaStoreDataSource(contentResolver),
+                localDataSource = LocalMediaDataSource(
+                    (application as LinzApplication).mediaDatabase,
+                ),
             ),
         )
     }
