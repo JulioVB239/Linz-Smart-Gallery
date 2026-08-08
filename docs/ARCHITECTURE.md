@@ -96,6 +96,14 @@ A projeção Room do fast start inclui somente os campos necessários à grid, o
 
 ---
 
+# 2.4. Visualizador de mídia da fase 3
+
+O visualizador usa um `HorizontalPager` sobre a mesma lista ordenada produzida por `GalleryOrganizer`, sem nova consulta ao MediaStore. A posição da `LazyVerticalGrid` é preservada ao abrir e fechar. Imagens são carregadas pelo Coil em `ContentScale.Fit`; gestos de pinça, pan e duplo toque controlam uma transformação local e o pager continua disponível quando a imagem está em escala normal. As páginas vizinhas são pré-compostas em um buffer de um item.
+
+Vídeos usam AndroidX Media3 1.10.1 e `ExoPlayer`. Somente a página ativa possui player; ao trocar de página ou fechar a tela ele é liberado. O `PlayerView` fornece play, pause, posição, duração e seek automáticos. O painel de detalhes é estritamente informativo e mostra apenas metadados já presentes no índice.
+
+No Moto G 5G Plus/API 30, abrir um vídeo até compor o visualizador levou 335 ms e o primeiro frame 551 ms em uma medição representativa. Durante navegação entre três vídeos e uma imagem, somente um player permaneceu ativo. No vídeo, foram medidos 184.429 KB de PSS e 300.808 KB de RSS; na imagem ampliada com detalhes, 209.134 KB de PSS e 326.752 KB de RSS.
+
 # 3. Fonte de verdade
 
 O armazenamento real e o MediaStore serão considerados a fonte de verdade dos arquivos.

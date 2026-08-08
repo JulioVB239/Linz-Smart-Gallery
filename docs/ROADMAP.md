@@ -267,6 +267,12 @@ Exibir:
 
 ---
 
+## Registro da fase 3
+
+Status em 2026-08-08: concluída e validada no Moto G 5G Plus/API 30. O visualizador fullscreen preserva a ordem atual da galeria e a posição da grid, permite swipe entre imagens e vídeos, zoom por pinça, pan e duplo toque em imagens, e usa Media3 1.10.1 para vídeo com controles automáticos. O painel somente leitura exibe nome, tamanho, resolução, data, pasta, MIME e duração. Em uma medição representativa, a tela de vídeo foi composta em 335 ms e o primeiro frame apareceu em 551 ms. Play/pause, swipe misto, detalhes e liberação do player foram validados; o seek foi implementado pelo controle padrão, mas não foi confirmado pela automação ADB.
+
+---
+
 # Fase 4 — Seleção
 
 Implementar:

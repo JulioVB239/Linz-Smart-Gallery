@@ -1,6 +1,7 @@
 package com.linz.smartgallery.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,8 +31,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +62,7 @@ import com.linz.smartgallery.media.thumbnail.ThumbnailLoader
 import com.linz.smartgallery.ui.gallery.GalleryBenchmarkTracker
 import com.linz.smartgallery.ui.library.MediaLibraryUiState
 import com.linz.smartgallery.ui.library.MediaLibraryViewModel
+import com.linz.smartgallery.ui.viewer.MediaViewer
 import kotlinx.coroutines.flow.first
 import java.text.NumberFormat
 
@@ -72,6 +76,19 @@ fun LinzSmartGalleryApp(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val gridState = rememberLazyGridState()
+    var viewerIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var viewerRequestedAt by remember { mutableLongStateOf(0L) }
+    val success = uiState as? MediaLibraryUiState.Success
+    if (success != null && viewerIndex in success.organization.orderedItems.indices) {
+        MediaViewer(
+            items = success.organization.orderedItems,
+            initialIndex = viewerIndex,
+            requestedAtNanos = viewerRequestedAt,
+            onClose = { viewerIndex = -1 },
+        )
+        return
+    }
     MediaLibraryScreen(
         uiState = uiState,
         thumbnailLoader = thumbnailLoader,
@@ -81,6 +98,13 @@ fun LinzSmartGalleryApp(
         onRefresh = viewModel::refreshLibrary,
         onGroupingChanged = viewModel::setGroupingMode,
         onSortingChanged = viewModel::setSortingMode,
+        gridState = gridState,
+        onOpenMedia = { item ->
+            viewerRequestedAt = System.nanoTime()
+            viewerIndex = (uiState as? MediaLibraryUiState.Success)
+                ?.organization?.orderedItems?.indexOfFirst { it.mediaType == item.mediaType && it.id == item.id }
+                ?: -1
+        },
         modifier = modifier,
     )
 }
@@ -95,6 +119,8 @@ private fun MediaLibraryScreen(
     onRefresh: () -> Unit,
     onGroupingChanged: (GroupingMode) -> Unit,
     onSortingChanged: (SortingMode) -> Unit,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    onOpenMedia: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(modifier = modifier) { innerPadding ->
@@ -110,6 +136,8 @@ private fun MediaLibraryScreen(
                 isSyncing = uiState.isSyncing,
                 onGroupingChanged = onGroupingChanged,
                 onSortingChanged = onSortingChanged,
+                gridState = gridState,
+                onOpenMedia = onOpenMedia,
                 modifier = Modifier.padding(innerPadding),
             )
 
@@ -183,9 +211,10 @@ private fun GalleryGrid(
     isSyncing: Boolean,
     onGroupingChanged: (GroupingMode) -> Unit,
     onSortingChanged: (SortingMode) -> Unit,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    onOpenMedia: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val gridState = rememberLazyGridState()
     LaunchedEffect(organization.orderedItems) {
         benchmarkTracker.onFirstData(organization.orderedItems.size)
     }
@@ -235,6 +264,7 @@ private fun GalleryGrid(
                     thumbnailLoader = thumbnailLoader,
                     onThumbnailLoaded = { benchmarkTracker.onThumbnailLoaded(mediaKey(media)) },
                     onThumbnailFailed = { benchmarkTracker.onThumbnailFailed(mediaKey(media)) },
+                    onClick = { onOpenMedia(media) },
                 )
             }
         }
@@ -387,6 +417,7 @@ private fun MediaCell(
     thumbnailLoader: ThumbnailLoader,
     onThumbnailLoaded: () -> Unit,
     onThumbnailFailed: () -> Unit,
+    onClick: () -> Unit,
 ) {
     var requestedSizePx by remember { mutableIntStateOf(0) }
     val durationLabel = remember(item.durationMs) {
@@ -395,6 +426,7 @@ private fun MediaCell(
     Box(
         modifier = Modifier
             .aspectRatio(1f)
+            .clickable(onClick = onClick)
             .onSizeChanged { requestedSizePx = minOf(it.width, it.height) }
             .clip(MaterialTheme.shapes.extraSmall),
     ) {
