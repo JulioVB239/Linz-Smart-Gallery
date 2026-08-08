@@ -1,5 +1,8 @@
 package com.linz.smartgallery.domain.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class MediaLibraryStats(
     val imageCount: Long,
     val videoCount: Long,

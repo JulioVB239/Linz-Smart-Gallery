@@ -27,11 +27,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -199,6 +203,9 @@ private fun GalleryGrid(
                 onThumbnailLoaded = {
                     benchmarkTracker.onThumbnailLoaded(mediaKey(item))
                 },
+                onThumbnailFailed = {
+                    benchmarkTracker.onThumbnailFailed(mediaKey(item))
+                },
             )
         }
     }
@@ -258,18 +265,34 @@ private fun MediaCell(
     item: MediaItem,
     thumbnailLoader: ThumbnailLoader,
     onThumbnailLoaded: () -> Unit,
+    onThumbnailFailed: () -> Unit,
 ) {
+    var requestedSizePx by remember { mutableIntStateOf(0) }
+    val durationLabel = remember(item.durationMs) {
+        item.durationMs?.takeIf { it > 0L }?.let(::formatDuration)
+    }
     Box(
         modifier = Modifier
             .aspectRatio(1f)
+            .onSizeChanged { requestedSizePx = minOf(it.width, it.height) }
             .clip(MaterialTheme.shapes.extraSmall),
     ) {
-        thumbnailLoader.Thumbnail(
-            item = item,
-            contentDescription = item.displayName,
-            onSuccess = onThumbnailLoaded,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (requestedSizePx > 0) {
+            thumbnailLoader.Thumbnail(
+                item = item,
+                requestedSizePx = requestedSizePx,
+                contentDescription = item.displayName,
+                onSuccess = onThumbnailLoaded,
+                onError = onThumbnailFailed,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            )
+        }
         if (item.mediaType == MediaType.VIDEO) {
             Row(
                 modifier = Modifier
@@ -281,9 +304,9 @@ private fun MediaCell(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text("▶", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                item.durationMs?.takeIf { it > 0L }?.let {
+                durationLabel?.let {
                     Text(
-                        text = formatDuration(it),
+                        text = it,
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall,
                     )

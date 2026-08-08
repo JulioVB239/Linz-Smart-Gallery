@@ -100,7 +100,7 @@ Comparar:
 
 ## 0.5 — Benchmark inicial
 
-Status em 2026-08-07: benchmark manual inicial parcialmente executado no Moto G 5G Plus com 34.471 mídias acessíveis. Na build final, em cold start de processo com cache persistente já aquecido: Activity em 1.500 ms, primeira thumbnail em 1.615 ms e 15 células iniciais carregadas em 2.459 ms. Em 950 frames durante scroll controlado, 126 foram classificados como janky (13,26%), com p95 de 38 ms e p99 de 61 ms. Após o scroll, o processo usou 222.148 KB PSS e 81.144 KB em Graphics. Warm start, CPU detalhada, comparação com `loadThumbnail()` e macrobenchmark automatizado continuam pendentes.
+Status em 2026-08-07: concluída no Moto G 5G Plus/API 30 com 34.034 mídias acessíveis. Coil 3.5.0 e `ContentResolver.loadThumbnail()` foram comparados com a mesma grid e roteiro. O backend direto foi escolhido: cold first thumbnail 1.320 ms e viewport 1.435 ms; 1,89% de jank, p95 11 ms e p99 24 ms; 209.395 KB PSS e 103.108 KB Graphics após scroll. Coil registrou first thumbnail 1.423 ms, viewport 3.029 ms; 5,62% de jank, p95 18 ms e p99 48 ms; 202.479 KB PSS e 104.956 KB Graphics. CPU detalhada e macrobenchmark automatizado continuam pendentes.
 
 Medir no dispositivo físico:
 

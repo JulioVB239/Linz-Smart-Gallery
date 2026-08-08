@@ -525,3 +525,13 @@ O backend provisório de miniaturas é Coil 3.5.0, isolado pela interface `Thumb
 Para reduzir jank no dispositivo de referência, o loader limita a duas as decodificações de bitmap simultâneas.
 
 A instrumentação `GalleryBenchmarkTracker` mede com relógio monotônico o primeiro estado com dados, a primeira thumbnail e o preenchimento das células inicialmente visíveis. Ela não altera nem consulta individualmente os arquivos. Falhas de thumbnail permanecem locais à célula e são registradas sem nome ou caminho da mídia.
+
+---
+
+# 23. Decisão de thumbnails da fase 0.5
+
+O backend principal passa a ser `MediaStoreThumbnailLoader`, baseado em `ContentResolver.loadThumbnail()`. Coil 3.5.0 permanece implementado atrás da mesma interface exclusivamente como alternativa de benchmark. A seleção de laboratório é feita por extra de Intent e não cria condicionais na grid.
+
+No Moto G 5G Plus/API 30, com 34.034 mídias, o backend direto reduziu jank de 5,62% para 1,89%, p95 de 18 ms para 11 ms e p99 de 48 ms para 24 ms. A primeira viewport fria foi de 3.029 ms no Coil e 1.435 ms no backend direto. Após scroll equivalente, a memória ficou próxima: 202.479 KB PSS/104.956 KB Graphics no Coil e 209.395 KB PSS/103.108 KB Graphics no backend direto.
+
+O backend direto usa duas threads, `CancellationSignal`, LRU privado de aproximadamente 3,1% da heap e thumbnails solicitadas a 75% da dimensão física da célula, com mínimo de 128 px. Vídeos e imagens seguramente opacas são compactados para `RGB_565`; PNG/WebP preservam configuração com alpha. Falha ou cancelamento de uma célula não remove nem altera a mídia. O cache do sistema MediaStore não foi limpo durante os ensaios por não pertencer ao LINZ.

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,14 +13,18 @@ import androidx.activity.viewModels
 import com.linz.smartgallery.data.mediastore.MediaStoreDataSource
 import com.linz.smartgallery.data.repository.MediaRepository
 import com.linz.smartgallery.media.permission.MediaPermissionManager
-import com.linz.smartgallery.media.thumbnail.CoilThumbnailLoader
 import com.linz.smartgallery.ui.LinzSmartGalleryApp
 import com.linz.smartgallery.ui.gallery.GalleryBenchmarkTracker
 import com.linz.smartgallery.ui.library.MediaLibraryViewModel
 import com.linz.smartgallery.ui.theme.LinzSmartGalleryTheme
 
 class MainActivity : ComponentActivity() {
-    private val thumbnailLoader by lazy { CoilThumbnailLoader(applicationContext) }
+    private val thumbnailBackend by lazy {
+        ThumbnailBackend.fromBenchmarkExtra(intent.getStringExtra(EXTRA_THUMBNAIL_BACKEND))
+    }
+    private val thumbnailLoader by lazy {
+        (application as LinzApplication).thumbnailLoader(thumbnailBackend)
+    }
     private val benchmarkTracker by lazy {
         GalleryBenchmarkTracker(onInitialViewportReady = ::reportFullyDrawn)
     }
@@ -44,6 +49,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Log.i(TAG, "Thumbnail backend: $thumbnailBackend")
         enableEdgeToEdge()
         setContent {
             LinzSmartGalleryTheme {
@@ -73,5 +79,10 @@ class MainActivity : ComponentActivity() {
                 Uri.fromParts("package", packageName, null),
             ),
         )
+    }
+
+    private companion object {
+        const val TAG = "MainActivity"
+        const val EXTRA_THUMBNAIL_BACKEND = "thumbnail_backend"
     }
 }

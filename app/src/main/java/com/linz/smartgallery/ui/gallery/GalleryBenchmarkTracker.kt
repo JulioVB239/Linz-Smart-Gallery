@@ -7,7 +7,7 @@ class GalleryBenchmarkTracker(
     private val startedAtNanos: Long = SystemClock.elapsedRealtimeNanos(),
     private val onInitialViewportReady: () -> Unit = {},
 ) {
-    private val loadedKeys = mutableSetOf<String>()
+    private val settledKeys = mutableSetOf<String>()
     private var initialViewportKeys: Set<String>? = null
     private var firstDataLogged = false
     private var firstThumbnailLogged = false
@@ -26,7 +26,7 @@ class GalleryBenchmarkTracker(
     }
 
     fun onThumbnailLoaded(key: String) {
-        loadedKeys += key
+        settledKeys += key
         if (!firstThumbnailLogged) {
             firstThumbnailLogged = true
             Log.i(TAG, "First thumbnail: ${elapsedMillis()} ms")
@@ -34,13 +34,18 @@ class GalleryBenchmarkTracker(
         completeViewportIfReady()
     }
 
+    fun onThumbnailFailed(key: String) {
+        settledKeys += key
+        completeViewportIfReady()
+    }
+
     private fun completeViewportIfReady() {
         val expected = initialViewportKeys ?: return
-        if (initialViewportLogged || !loadedKeys.containsAll(expected)) return
+        if (initialViewportLogged || !settledKeys.containsAll(expected)) return
         initialViewportLogged = true
         Log.i(
             TAG,
-            "Initial viewport thumbnails: ${elapsedMillis()} ms, ${expected.size} cells",
+            "Initial viewport settled: ${elapsedMillis()} ms, ${expected.size} cells",
         )
         onInitialViewportReady()
     }

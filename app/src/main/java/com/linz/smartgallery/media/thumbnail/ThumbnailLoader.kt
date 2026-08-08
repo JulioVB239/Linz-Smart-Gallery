@@ -33,8 +33,10 @@ interface ThumbnailLoader {
     @Composable
     fun Thumbnail(
         item: MediaItem,
+        requestedSizePx: Int,
         contentDescription: String?,
         onSuccess: () -> Unit,
+        onError: () -> Unit,
         modifier: Modifier = Modifier,
     )
 }
@@ -62,11 +64,14 @@ class CoilThumbnailLoader(context: Context) : ThumbnailLoader {
     @Composable
     override fun Thumbnail(
         item: MediaItem,
+        requestedSizePx: Int,
         contentDescription: String?,
         onSuccess: () -> Unit,
+        onError: () -> Unit,
         modifier: Modifier,
     ) {
         val currentOnSuccess by rememberUpdatedState(onSuccess)
+        val currentOnError by rememberUpdatedState(onError)
         var failed by remember(item.mediaType, item.id) { mutableStateOf(false) }
         val request = remember(item.mediaType, item.id, item.uri) {
             ImageRequest.Builder(appContext)
@@ -99,6 +104,7 @@ class CoilThumbnailLoader(context: Context) : ThumbnailLoader {
                 },
                 onError = { result ->
                     failed = true
+                    currentOnError()
                     Log.w(
                         TAG,
                         "Thumbnail failed for ${item.mediaType}, id=${item.id}",
