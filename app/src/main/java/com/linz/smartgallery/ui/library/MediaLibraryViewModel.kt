@@ -6,6 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.linz.smartgallery.data.repository.MediaRepository
+import com.linz.smartgallery.data.preferences.GalleryPreferencesStore
+import com.linz.smartgallery.domain.gallery.GalleryOrganizer
+import com.linz.smartgallery.domain.gallery.GroupingMode
+import com.linz.smartgallery.domain.gallery.OrganizedGallery
+import com.linz.smartgallery.domain.gallery.SortingMode
 import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
 import com.linz.smartgallery.media.permission.MediaAccessLevel
 import com.linz.smartgallery.media.permission.MediaPermissionManager
@@ -13,6 +18,8 @@ import com.linz.smartgallery.media.permission.MediaPermissionStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,12 +30,19 @@ import kotlinx.coroutines.launch
 class MediaLibraryViewModel(
     private val permissionManager: MediaPermissionManager,
     private val repository: MediaRepository,
+    private val preferencesStore: GalleryPreferencesStore,
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow<MediaLibraryUiState>(MediaLibraryUiState.Unknown)
     val uiState: StateFlow<MediaLibraryUiState> = mutableUiState.asStateFlow()
 
     private var permissionRequestCount = 0
     private var syncJob: Job? = null
+    private var organizationJob: Job? = null
+    private val initialPreferences = preferencesStore.read()
+    private var groupingMode = initialPreferences.groupingMode
+    private var sortingMode = initialPreferences.sortingMode
+    private var cachedOrganization: OrganizedGallery? = null
+    private var cachedItems: List<com.linz.smartgallery.domain.model.MediaItem>? = null
 
     init {
         viewModelScope.launch {
@@ -86,6 +100,35 @@ class MediaLibraryViewModel(
             mutableUiState.value = MediaLibraryUiState.PermissionDenied(
                 openSettingsSuggested = permissionRequestCount >= 2,
             )
+        }
+    }
+
+    fun setGroupingMode(mode: GroupingMode) {
+        if (groupingMode == mode) return
+        groupingMode = mode
+        persistAndReorganize()
+    }
+
+    fun setSortingMode(mode: SortingMode) {
+        if (sortingMode == mode) return
+        sortingMode = mode
+        persistAndReorganize()
+    }
+
+    private fun persistAndReorganize() {
+        preferencesStore.write(groupingMode, sortingMode)
+        val state = mutableUiState.value as? MediaLibraryUiState.Success ?: return
+        organizationJob?.cancel()
+        organizationJob = viewModelScope.launch {
+            val startedAt = System.nanoTime()
+            cachedOrganization = null
+            val organization = organizationFor(state.snapshot)
+            mutableUiState.value = state.copy(
+                organization = organization,
+                groupingMode = groupingMode,
+                sortingMode = sortingMode,
+            )
+            Log.i(TAG, "Gallery organization completed: grouping=$groupingMode, sorting=$sortingMode, total=${(System.nanoTime() - startedAt) / 1_000_000L} ms")
         }
     }
 
@@ -149,7 +192,7 @@ class MediaLibraryViewModel(
         else -> null
     }
 
-    private fun publish(
+    private suspend fun publish(
         permissionStatus: MediaPermissionStatus,
         snapshot: MediaLibrarySnapshot,
         isSyncing: Boolean,
@@ -157,7 +200,27 @@ class MediaLibraryViewModel(
         mutableUiState.value = if (snapshot.stats.totalCount == 0L) {
             MediaLibraryUiState.Empty(permissionStatus, snapshot, isSyncing)
         } else {
-            MediaLibraryUiState.Success(permissionStatus, snapshot, isSyncing)
+            MediaLibraryUiState.Success(
+                permissionStatus = permissionStatus,
+                snapshot = snapshot,
+                isSyncing = isSyncing,
+                organization = organizationFor(snapshot),
+                groupingMode = groupingMode,
+                sortingMode = sortingMode,
+            )
+        }
+    }
+
+    private suspend fun organizationFor(snapshot: MediaLibrarySnapshot): OrganizedGallery {
+        val existing = cachedOrganization
+        if (cachedItems === snapshot.items && existing?.groupingMode == groupingMode && existing.sortingMode == sortingMode) {
+            return existing
+        }
+        return withContext(Dispatchers.Default) {
+            GalleryOrganizer.organize(snapshot.items, groupingMode, sortingMode)
+        }.also {
+            cachedItems = snapshot.items
+            cachedOrganization = it
         }
     }
 
@@ -185,11 +248,12 @@ class MediaLibraryViewModel(
     class Factory(
         private val permissionManager: MediaPermissionManager,
         private val repository: MediaRepository,
+        private val preferencesStore: GalleryPreferencesStore,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             require(modelClass.isAssignableFrom(MediaLibraryViewModel::class.java))
-            return MediaLibraryViewModel(permissionManager, repository) as T
+            return MediaLibraryViewModel(permissionManager, repository, preferencesStore) as T
         }
     }
 

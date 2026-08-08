@@ -88,6 +88,14 @@ No Moto G 5G Plus/API 30 com 34.034 mídias, cold start repetido com índice exi
 
 ---
 
+# 2.3. Organização da galeria na fase 2
+
+`GalleryOrganizer` é uma transformação pura executada no `Dispatchers.Default` e cacheada pela ViewModel. Ela produz grupos estáveis que referenciam os mesmos `MediaItem`, sem ordenar durante composição. São suportados nenhum agrupamento, ano, mês, dia e pasta, combinados com mais recentes, mais antigos, maiores, menores, nome A–Z e nome Z–A. A ordenação sempre ocorre dentro de cada grupo.
+
+A projeção Room do fast start inclui somente os campos necessários à grid, organização e detalhes básicos, incluindo tamanho, data efetiva, dimensões e pasta. As preferências ficam em `SharedPreferences` privado, separadas do índice e restauradas na próxima abertura. No Moto/API 30 com 34.034 itens, Ano levou 227 ms, Dia 122 ms, Pasta 71 ms e Mês + Maiores 342 ms.
+
+---
+
 # 3. Fonte de verdade
 
 O armazenamento real e o MediaStore serão considerados a fonte de verdade dos arquivos.

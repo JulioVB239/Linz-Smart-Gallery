@@ -14,6 +14,12 @@ data class MediaGridRow(
     val mediaType: String,
     val durationMs: Long?,
     val effectiveDateMillis: Long?,
+    val sizeBytes: Long?,
+    val width: Int?,
+    val height: Int?,
+    val relativePath: String?,
+    val bucketId: String?,
+    val bucketName: String?,
 )
 
 data class MediaAggregateRow(
@@ -34,7 +40,8 @@ interface MediaDao {
     suspend fun getAllOrdered(): List<MediaEntity>
 
     @Query(
-        "SELECT id, contentUri, displayName, mimeType, mediaType, durationMs, effectiveDateMillis " +
+        "SELECT id, contentUri, displayName, mimeType, mediaType, durationMs, effectiveDateMillis, " +
+            "sizeBytes, width, height, relativePath, bucketId, bucketName " +
             "FROM media ORDER BY effectiveDateMillis DESC, id DESC",
     )
     suspend fun getGridOrdered(): List<MediaGridRow>

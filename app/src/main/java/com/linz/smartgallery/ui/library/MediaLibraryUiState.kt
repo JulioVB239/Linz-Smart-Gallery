@@ -1,6 +1,9 @@
 package com.linz.smartgallery.ui.library
 
 import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
+import com.linz.smartgallery.domain.gallery.GroupingMode
+import com.linz.smartgallery.domain.gallery.SortingMode
+import com.linz.smartgallery.domain.gallery.OrganizedGallery
 import com.linz.smartgallery.media.permission.MediaPermissionStatus
 
 sealed interface MediaLibraryUiState {
@@ -20,6 +23,9 @@ sealed interface MediaLibraryUiState {
         val permissionStatus: MediaPermissionStatus,
         val snapshot: MediaLibrarySnapshot,
         val isSyncing: Boolean = false,
+        val organization: OrganizedGallery,
+        val groupingMode: GroupingMode,
+        val sortingMode: SortingMode,
     ) : MediaLibraryUiState
 
     data class Empty(

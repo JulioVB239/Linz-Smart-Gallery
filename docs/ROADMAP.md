@@ -219,6 +219,12 @@ Essa função é requisito prioritário.
 
 ---
 
+# Registro da fase 2
+
+Status em 2026-08-08: concluída e validada no Moto G 5G Plus/API 30 com 34.034 mídias. Agrupamentos nenhum/ano/mês/dia/pasta, seis ordenações, agregados por grupo e persistência foram implementados. O caso prioritário Mês + Maiores levou 342 ms e permaneceu configurado após reinício. Testes unitários, 6 instrumentados, build e lint passaram.
+
+---
+
 # Fase 3 — Visualizador
 
 ## 3.1 — Imagens

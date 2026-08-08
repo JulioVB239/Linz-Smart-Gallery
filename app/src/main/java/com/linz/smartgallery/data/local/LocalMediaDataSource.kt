@@ -33,17 +33,17 @@ class LocalMediaDataSource(private val database: MediaDatabase) {
             displayName = row.displayName,
             mimeType = row.mimeType,
             mediaType = MediaType.valueOf(row.mediaType),
-            sizeBytes = null,
+            sizeBytes = row.sizeBytes,
             dateAddedMillis = null,
             dateModifiedMillis = null,
             // Preserve the normalized sort key in the lightweight grid projection.
             dateTakenMillis = row.effectiveDateMillis,
-            width = null,
-            height = null,
+            width = row.width,
+            height = row.height,
             durationMs = row.durationMs,
-            relativePath = null,
-            bucketId = null,
-            bucketName = null,
+            relativePath = row.relativePath,
+            bucketId = row.bucketId,
+            bucketName = row.bucketName,
         )
     }
 

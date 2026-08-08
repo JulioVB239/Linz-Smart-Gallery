@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -45,6 +47,10 @@ import com.linz.smartgallery.R
 import com.linz.smartgallery.domain.model.MediaItem
 import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
 import com.linz.smartgallery.domain.model.MediaType
+import com.linz.smartgallery.domain.gallery.GroupingMode
+import com.linz.smartgallery.domain.gallery.MediaGroup
+import com.linz.smartgallery.domain.gallery.OrganizedGallery
+import com.linz.smartgallery.domain.gallery.SortingMode
 import com.linz.smartgallery.domain.util.formatBytes
 import com.linz.smartgallery.domain.util.formatDuration
 import com.linz.smartgallery.media.permission.MediaAccessLevel
@@ -73,6 +79,8 @@ fun LinzSmartGalleryApp(
         onRequestPermissions = onRequestPermissions,
         onOpenAppSettings = onOpenAppSettings,
         onRefresh = viewModel::refreshLibrary,
+        onGroupingChanged = viewModel::setGroupingMode,
+        onSortingChanged = viewModel::setSortingMode,
         modifier = modifier,
     )
 }
@@ -85,6 +93,8 @@ private fun MediaLibraryScreen(
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onRefresh: () -> Unit,
+    onGroupingChanged: (GroupingMode) -> Unit,
+    onSortingChanged: (SortingMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(modifier = modifier) { innerPadding ->
@@ -92,11 +102,14 @@ private fun MediaLibraryScreen(
             is MediaLibraryUiState.Success -> GalleryGrid(
                 permissionStatus = uiState.permissionStatus,
                 snapshot = uiState.snapshot,
+                organization = uiState.organization,
                 thumbnailLoader = thumbnailLoader,
                 benchmarkTracker = benchmarkTracker,
                 onRefresh = onRefresh,
                 onManagePartialAccess = onRequestPermissions,
                 isSyncing = uiState.isSyncing,
+                onGroupingChanged = onGroupingChanged,
+                onSortingChanged = onSortingChanged,
                 modifier = Modifier.padding(innerPadding),
             )
 
@@ -162,18 +175,21 @@ private fun MediaLibraryScreen(
 private fun GalleryGrid(
     permissionStatus: MediaPermissionStatus,
     snapshot: MediaLibrarySnapshot,
+    organization: OrganizedGallery,
     thumbnailLoader: ThumbnailLoader,
     benchmarkTracker: GalleryBenchmarkTracker,
     onRefresh: () -> Unit,
     onManagePartialAccess: () -> Unit,
     isSyncing: Boolean,
+    onGroupingChanged: (GroupingMode) -> Unit,
+    onSortingChanged: (SortingMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
-    LaunchedEffect(snapshot.items) {
-        benchmarkTracker.onFirstData(snapshot.items.size)
+    LaunchedEffect(organization.orderedItems) {
+        benchmarkTracker.onFirstData(organization.orderedItems.size)
     }
-    LaunchedEffect(gridState, snapshot.items) {
+    LaunchedEffect(gridState, organization.orderedItems) {
         snapshotFlow {
             gridState.layoutInfo.visibleItemsInfo
                 .mapNotNull { it.key as? String }
@@ -197,23 +213,30 @@ private fun GalleryGrid(
                 onRefresh = onRefresh,
                 onManagePartialAccess = onManagePartialAccess,
                 isSyncing = isSyncing,
+                groupingMode = organization.groupingMode,
+                sortingMode = organization.sortingMode,
+                onGroupingChanged = onGroupingChanged,
+                onSortingChanged = onSortingChanged,
             )
         }
-        items(
-            items = snapshot.items,
-            key = { mediaKey(it) },
-            contentType = { it.mediaType },
-        ) { item ->
-            MediaCell(
-                item = item,
-                thumbnailLoader = thumbnailLoader,
-                onThumbnailLoaded = {
-                    benchmarkTracker.onThumbnailLoaded(mediaKey(item))
-                },
-                onThumbnailFailed = {
-                    benchmarkTracker.onThumbnailFailed(mediaKey(item))
-                },
-            )
+        organization.groups.forEach { group ->
+            if (organization.groupingMode != GroupingMode.NONE) {
+                item(key = "group:${group.key}", span = { GridItemSpan(maxLineSpan) }) {
+                    GroupHeader(group)
+                }
+            }
+            items(
+                items = group.items,
+                key = { mediaKey(it) },
+                contentType = { it.mediaType },
+            ) { media ->
+                MediaCell(
+                    item = media,
+                    thumbnailLoader = thumbnailLoader,
+                    onThumbnailLoaded = { benchmarkTracker.onThumbnailLoaded(mediaKey(media)) },
+                    onThumbnailFailed = { benchmarkTracker.onThumbnailFailed(mediaKey(media)) },
+                )
+            }
         }
     }
 }
@@ -225,6 +248,10 @@ private fun GalleryHeader(
     onRefresh: () -> Unit,
     onManagePartialAccess: () -> Unit,
     isSyncing: Boolean,
+    groupingMode: GroupingMode,
+    sortingMode: SortingMode,
+    onGroupingChanged: (GroupingMode) -> Unit,
+    onSortingChanged: (SortingMode) -> Unit,
 ) {
     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) {
         AppTitle()
@@ -272,7 +299,86 @@ private fun GalleryHeader(
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        GalleryOrganizationControls(
+            groupingMode,
+            sortingMode,
+            onGroupingChanged,
+            onSortingChanged,
+        )
     }
+}
+
+@Composable
+private fun GalleryOrganizationControls(
+    groupingMode: GroupingMode,
+    sortingMode: SortingMode,
+    onGroupingChanged: (GroupingMode) -> Unit,
+    onSortingChanged: (SortingMode) -> Unit,
+) {
+    var groupingExpanded by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var sortingExpanded by remember { androidx.compose.runtime.mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box {
+            OutlinedButton(onClick = { groupingExpanded = true }) {
+                Text("Agrupar: ${groupingLabel(groupingMode)}")
+            }
+            DropdownMenu(expanded = groupingExpanded, onDismissRequest = { groupingExpanded = false }) {
+                GroupingMode.entries.forEach { mode ->
+                    DropdownMenuItem(
+                        text = { Text(groupingLabel(mode)) },
+                        onClick = { groupingExpanded = false; onGroupingChanged(mode) },
+                    )
+                }
+            }
+        }
+        Box {
+            OutlinedButton(onClick = { sortingExpanded = true }) {
+                Text("Ordenar: ${sortingLabel(sortingMode)}")
+            }
+            DropdownMenu(expanded = sortingExpanded, onDismissRequest = { sortingExpanded = false }) {
+                SortingMode.entries.forEach { mode ->
+                    DropdownMenuItem(
+                        text = { Text(sortingLabel(mode)) },
+                        onClick = { sortingExpanded = false; onSortingChanged(mode) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupHeader(group: MediaGroup) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(group.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            "${formatCount(group.items.size.toLong())} itens · ${formatBytes(group.totalSizeBytes)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun groupingLabel(mode: GroupingMode): String = when (mode) {
+    GroupingMode.NONE -> "Nenhum"
+    GroupingMode.YEAR -> "Ano"
+    GroupingMode.MONTH -> "Mês"
+    GroupingMode.DAY -> "Dia"
+    GroupingMode.FOLDER -> "Pasta"
+}
+
+private fun sortingLabel(mode: SortingMode): String = when (mode) {
+    SortingMode.NEWEST -> "Mais recentes"
+    SortingMode.OLDEST -> "Mais antigos"
+    SortingMode.LARGEST -> "Maiores"
+    SortingMode.SMALLEST -> "Menores"
+    SortingMode.NAME_ASC -> "Nome A–Z"
+    SortingMode.NAME_DESC -> "Nome Z–A"
 }
 
 @Composable
