@@ -12,11 +12,17 @@ import androidx.activity.viewModels
 import com.linz.smartgallery.data.mediastore.MediaStoreDataSource
 import com.linz.smartgallery.data.repository.MediaRepository
 import com.linz.smartgallery.media.permission.MediaPermissionManager
+import com.linz.smartgallery.media.thumbnail.CoilThumbnailLoader
 import com.linz.smartgallery.ui.LinzSmartGalleryApp
+import com.linz.smartgallery.ui.gallery.GalleryBenchmarkTracker
 import com.linz.smartgallery.ui.library.MediaLibraryViewModel
 import com.linz.smartgallery.ui.theme.LinzSmartGalleryTheme
 
 class MainActivity : ComponentActivity() {
+    private val thumbnailLoader by lazy { CoilThumbnailLoader(applicationContext) }
+    private val benchmarkTracker by lazy {
+        GalleryBenchmarkTracker(onInitialViewportReady = ::reportFullyDrawn)
+    }
     private val permissionManager by lazy {
         MediaPermissionManager(applicationContext)
     }
@@ -43,6 +49,8 @@ class MainActivity : ComponentActivity() {
             LinzSmartGalleryTheme {
                 LinzSmartGalleryApp(
                     viewModel = mediaLibraryViewModel,
+                    thumbnailLoader = thumbnailLoader,
+                    benchmarkTracker = benchmarkTracker,
                     onRequestPermissions = {
                         mediaLibraryViewModel.onPermissionRequestStarted()
                         permissionLauncher.launch(mediaLibraryViewModel.permissionsToRequest())
@@ -67,4 +75,3 @@ class MainActivity : ComponentActivity() {
         )
     }
 }
-

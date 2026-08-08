@@ -80,6 +80,8 @@ Nenhuma operação de escrita nesta fase.
 
 ## 0.4 — Primeira grid
 
+Status em 2026-08-07: concluída e validada no Motorola Moto G 5G Plus com Android 11/API 30. Grid adaptativa de 3 colunas, imagens e vídeos reais, duração de vídeo, placeholder/erro isolado, scroll e retorno ao topo foram testados. Coil 3.5.0 permanece uma escolha provisória atrás de `ThumbnailLoader`. Build, testes unitários e lint passaram; nenhuma operação sobre a biblioteca além de leitura foi adicionada.
+
 Criar:
 
 - LazyVerticalGrid;
@@ -97,6 +99,8 @@ Comparar:
 ---
 
 ## 0.5 — Benchmark inicial
+
+Status em 2026-08-07: benchmark manual inicial parcialmente executado no Moto G 5G Plus com 34.471 mídias acessíveis. Na build final, em cold start de processo com cache persistente já aquecido: Activity em 1.500 ms, primeira thumbnail em 1.615 ms e 15 células iniciais carregadas em 2.459 ms. Em 950 frames durante scroll controlado, 126 foram classificados como janky (13,26%), com p95 de 38 ms e p99 de 61 ms. Após o scroll, o processo usou 222.148 KB PSS e 81.144 KB em Graphics. Warm start, CPU detalhada, comparação com `loadThumbnail()` e macrobenchmark automatizado continuam pendentes.
 
 Medir no dispositivo físico:
 

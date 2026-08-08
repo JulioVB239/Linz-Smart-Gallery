@@ -49,6 +49,12 @@ class MediaLibraryViewModel(
     fun refreshPermissionAndLibrary() {
         val permissionStatus = permissionManager.currentStatus()
         if (permissionStatus.hasAnyAccess) {
+            val loadedPermissionStatus = when (val state = mutableUiState.value) {
+                is MediaLibraryUiState.Success -> state.permissionStatus
+                is MediaLibraryUiState.Empty -> state.permissionStatus
+                else -> null
+            }
+            if (loadedPermissionStatus == permissionStatus) return
             scan(permissionStatus)
         } else if (permissionRequestCount == 0) {
             mutableUiState.value = MediaLibraryUiState.PermissionRequired
@@ -71,6 +77,11 @@ class MediaLibraryViewModel(
     }
 
     private fun scan(permissionStatus: MediaPermissionStatus) {
+        if (scanJob?.isActive == true &&
+            (mutableUiState.value as? MediaLibraryUiState.Loading)?.permissionStatus == permissionStatus
+        ) {
+            return
+        }
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             mutableUiState.value = MediaLibraryUiState.Loading(permissionStatus)

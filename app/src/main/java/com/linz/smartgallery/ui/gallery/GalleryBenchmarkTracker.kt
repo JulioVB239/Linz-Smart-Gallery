@@ -1,0 +1,54 @@
+package com.linz.smartgallery.ui.gallery
+
+import android.os.SystemClock
+import android.util.Log
+
+class GalleryBenchmarkTracker(
+    private val startedAtNanos: Long = SystemClock.elapsedRealtimeNanos(),
+    private val onInitialViewportReady: () -> Unit = {},
+) {
+    private val loadedKeys = mutableSetOf<String>()
+    private var initialViewportKeys: Set<String>? = null
+    private var firstDataLogged = false
+    private var firstThumbnailLogged = false
+    private var initialViewportLogged = false
+
+    fun onFirstData(itemCount: Int) {
+        if (firstDataLogged) return
+        firstDataLogged = true
+        Log.i(TAG, "GalleryScreen first data: ${elapsedMillis()} ms, $itemCount items")
+    }
+
+    fun onInitialViewport(keys: Set<String>) {
+        if (initialViewportKeys != null || keys.isEmpty()) return
+        initialViewportKeys = keys
+        completeViewportIfReady()
+    }
+
+    fun onThumbnailLoaded(key: String) {
+        loadedKeys += key
+        if (!firstThumbnailLogged) {
+            firstThumbnailLogged = true
+            Log.i(TAG, "First thumbnail: ${elapsedMillis()} ms")
+        }
+        completeViewportIfReady()
+    }
+
+    private fun completeViewportIfReady() {
+        val expected = initialViewportKeys ?: return
+        if (initialViewportLogged || !loadedKeys.containsAll(expected)) return
+        initialViewportLogged = true
+        Log.i(
+            TAG,
+            "Initial viewport thumbnails: ${elapsedMillis()} ms, ${expected.size} cells",
+        )
+        onInitialViewportReady()
+    }
+
+    private fun elapsedMillis(): Long =
+        (SystemClock.elapsedRealtimeNanos() - startedAtNanos) / 1_000_000L
+
+    private companion object {
+        const val TAG = "GalleryBenchmark"
+    }
+}

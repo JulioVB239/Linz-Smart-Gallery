@@ -513,3 +513,15 @@ Datas são normalizadas na fronteira do `MediaStoreDataSource`:
 - `DATE_TAKEN`: mantido em milissegundos Unix.
 
 Tamanhos ausentes permanecem desconhecidos (`null`) no modelo e são contabilizados separadamente. Eles não são inventados como zero. O Room, a sincronização incremental e o `ContentObserver` permanecem fora desta fase.
+
+---
+
+# 22. Implementação provisória da fase 0.4
+
+A primeira grid usa `LazyVerticalGrid` com colunas adaptativas e consome a lista já produzida pelo `MediaRepository`. A ordenação inicial é global e decrescente por uma data efetiva normalizada: `DATE_TAKEN` válida, depois `DATE_ADDED`, depois `DATE_MODIFIED`; itens sem qualquer data válida ficam ao final.
+
+O backend provisório de miniaturas é Coil 3.5.0, isolado pela interface `ThumbnailLoader`. Um único `ImageLoader` é compartilhado pela Activity, com cache de memória limitado a 10% da memória disponível, preferência por `RGB_565` quando a mídia não possui transparência, cache descartável no diretório privado do aplicativo e `VideoFrameDecoder` para vídeos. `AsyncImage` resolve o tamanho a partir das restrições da célula, cancela requisições que saem da composição e aplica `ContentScale.Crop`. A decisão permanece provisória até uma comparação posterior com `ContentResolver.loadThumbnail()`.
+
+Para reduzir jank no dispositivo de referência, o loader limita a duas as decodificações de bitmap simultâneas.
+
+A instrumentação `GalleryBenchmarkTracker` mede com relógio monotônico o primeiro estado com dados, a primeira thumbnail e o preenchimento das células inicialmente visíveis. Ela não altera nem consulta individualmente os arquivos. Falhas de thumbnail permanecem locais à célula e são registradas sem nome ou caminho da mídia.
