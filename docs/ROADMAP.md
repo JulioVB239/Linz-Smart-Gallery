@@ -298,6 +298,12 @@ Status em 2026-08-08: concluída e validada no Moto G 5G Plus/API 30. Long press
 
 ---
 
+## Registro da rodada de navegação read-only
+
+Status em 2026-08-09: App Bar fixa e menus, destinos Tudo/Álbuns, cards agregados, galeria com escopo de álbum, filtros combináveis por tipo/período, busca com debounce, fast scroll interativo, restauração de posições e detalhes agregados de seleção foram implementados. A biblioteca do Moto expôs 49 álbuns; Camera possui 3.876 itens/14,9 GB e seu filtro de vídeos retornou 514 itens em 35 ms. A aba Álbuns ficou pronta em 72 ms e a primeira capa em 110 ms. No cold start final, dados apareceram em 1.193 ms, a primeira thumbnail em 1.323 ms e a viewport definitiva em 1.938 ms. Scroll normal limpo: 3,55% de jank/p95 14 ms; quatro saltos de fast scroll: 10,05%/p95 42 ms. O formatter de tamanho passou a usar unidades decimais e locale pt-BR. O intervalo personalizado permaneceu para etapa posterior, e o fast scroll ainda merece otimização adicional. Nenhuma operação de gerenciamento de arquivos foi introduzida.
+
+---
+
 # Fase 5 — Lixeira
 
 Primeira operação destrutiva do projeto.

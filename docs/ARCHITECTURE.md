@@ -110,6 +110,18 @@ A seleção é estado efêmero da interface, identificado pela chave estável fo
 
 O resumo usa `Long` para somar apenas tamanhos conhecidos e informa separadamente itens sem tamanho. A seleção não abre URIs, não consulta arquivos individualmente e não oferece compartilhar, excluir, mover, copiar ou renomear. Selecionar 34.034 referências e um grupo anual com 10.086 referências foi validado no Moto/API 30; a seleção completa exibiu 68,1 GB conhecidos. Com cache aquecido, o roteiro final de scroll registrou 0,37% de jank em 1.094 frames, p95 de 11 ms, p99 de 15 ms e zero missed vsync.
 
+# 2.6. Navegação, filtros e álbuns
+
+A navegação principal possui os destinos `Tudo` e `Álbuns`. `GalleryScope.AllMedia` e `GalleryScope.Album` alimentam a mesma pipeline de filtro, organização e apresentação; não existe uma segunda implementação da galeria. Álbuns são agregados em uma única passagem pelo snapshot indexado, usando `bucketId`, nome do bucket e `relativePath`, com capa mais recente, contagem e tamanho. Não há query por álbum nem varredura do filesystem.
+
+`GalleryPresentation` combina escopo, tipo (`Todos`, imagens estáticas, vídeos e GIFs), período e busca por `displayName`. A transformação ocorre em `Dispatchers.Default`, é cacheada junto da organização e não roda durante scroll ou abertura de menus. A busca tem debounce de 300 ms. O filtro de tipo é persistido junto com agrupamento e ordenação em preferências privadas; busca e período voltam ao estado neutro. A mesma preferência global é reutilizada em Tudo e nos álbuns, evitando manter configurações para milhares de buckets.
+
+A `TopAppBar` permanece fixa e concentra agrupamento, ordenação, filtros, busca e atualização no menu de três pontos. Estados separados de `LazyGridState` preservam Tudo, lista de álbuns e o álbum atual. O fast scroll mapeia o progresso para a lista lazy já filtrada, considera headers de grupos, atualiza uma bubble conforme data/tamanho/nome/pasta e usa atualizações conflated/throttled; thumbnails são canceladas durante o arraste e retomadas apenas na viewport final.
+
+No primeiro frame com cache Room, a lista já ordenada por data do banco é emitida imediatamente. Quando a preferência persistida exige uma transformação cara, como Mês + Maiores, a organização definitiva é aplicada em background após 750 ms. Isso mantém os dados fora do caminho crítico sem perder a preferência. No Moto/API 30, a medição final registrou dados em 1.193 ms, primeira thumbnail em 1.323 ms e viewport definitiva em 1.938 ms; a leitura Room dessa execução levou 949 ms.
+
+Toda apresentação de armazenamento usa o formatter decimal central: 1 KB = 1.000 bytes, com B/KB/MB/GB/TB, precisão adaptativa e locale do dispositivo. O resumo read-only de uma seleção mostra tamanho total como informação principal, tipos, GIFs, intervalo de datas, quantidade de pastas e apenas propriedades comuns.
+
 # 3. Fonte de verdade
 
 O armazenamento real e o MediaStore serão considerados a fonte de verdade dos arquivos.

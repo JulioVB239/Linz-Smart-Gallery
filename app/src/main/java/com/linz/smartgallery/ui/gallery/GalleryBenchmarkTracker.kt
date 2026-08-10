@@ -20,9 +20,17 @@ class GalleryBenchmarkTracker(
     }
 
     fun onInitialViewport(keys: Set<String>) {
-        if (initialViewportKeys != null || keys.isEmpty()) return
+        if (initialViewportLogged || keys.isEmpty() || initialViewportKeys == keys) return
         initialViewportKeys = keys
+        Log.i(TAG, "Initial viewport tracked: ${keys.size} cells")
         completeViewportIfReady()
+    }
+
+    fun onInitialViewportTimeout() {
+        if (initialViewportLogged) return
+        val expected = initialViewportKeys ?: return
+        val pending = expected.count { it !in settledKeys }
+        Log.w(TAG, "Initial viewport not settled after 5 s: pending=$pending/${expected.size}")
     }
 
     fun onThumbnailLoaded(key: String) {

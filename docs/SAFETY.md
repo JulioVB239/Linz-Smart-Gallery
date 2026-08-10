@@ -467,3 +467,9 @@ Os seguintes problemas bloqueiam qualquer versão estável:
 - exclusão de item diferente do selecionado;
 - perda silenciosa de arquivos;
 - crash durante operação destrutiva sem confirmação do estado final.
+
+---
+
+# 26. Navegação por álbuns
+
+A navegação por álbum deve usar exclusivamente metadados do MediaStore já disponíveis no índice privado. Ela não autoriza varredura arbitrária do filesystem, acesso a diretórios fora do escopo concedido ou qualquer escrita na biblioteca. Filtrar, pesquisar, agrupar, selecionar e visualizar um álbum são operações somente leitura.

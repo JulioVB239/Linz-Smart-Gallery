@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +54,7 @@ import com.linz.smartgallery.domain.util.formatDuration
 import java.text.DateFormat
 import java.util.Date
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaViewer(
     items: List<MediaItem>,
@@ -60,6 +65,7 @@ fun MediaViewer(
     BackHandler(onBack = onClose)
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(items.indices)) { items.size }
     var detailsVisible by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         Log.i(TAG, "Media viewer opened: index=$initialIndex, compose=${elapsed(requestedAtNanos)} ms")
     }
@@ -79,13 +85,19 @@ fun MediaViewer(
                 Box(Modifier.fillMaxSize().background(Color.Black))
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 42.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Button(onClick = onClose) { Text("Voltar") }
-            Button(onClick = { detailsVisible = !detailsVisible }) { Text("Detalhes") }
-        }
+        TopAppBar(
+            title = { Text(items[pagerState.currentPage].displayName ?: "Mídia", maxLines = 1) },
+            navigationIcon = { TextButton(onClick = onClose) { Text("←") } },
+            actions = {
+                TextButton(onClick = { menuExpanded = true }) { Text("⋮", style = MaterialTheme.typography.headlineSmall) }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Detalhes") },
+                        onClick = { menuExpanded = false; detailsVisible = !detailsVisible },
+                    )
+                }
+            },
+        )
         if (detailsVisible) {
             MediaDetails(
                 item = items[pagerState.currentPage],

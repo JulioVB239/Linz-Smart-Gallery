@@ -1,47 +1,65 @@
 package com.linz.smartgallery.ui
 
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -49,16 +67,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.linz.smartgallery.R
-import com.linz.smartgallery.domain.model.MediaItem
-import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
-import com.linz.smartgallery.domain.model.MediaType
 import com.linz.smartgallery.domain.gallery.GroupingMode
 import com.linz.smartgallery.domain.gallery.MediaGroup
 import com.linz.smartgallery.domain.gallery.OrganizedGallery
 import com.linz.smartgallery.domain.gallery.SortingMode
+import com.linz.smartgallery.domain.model.MediaItem
+import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
+import com.linz.smartgallery.domain.model.MediaType
+import com.linz.smartgallery.domain.presentation.AlbumSummary
+import com.linz.smartgallery.domain.presentation.GalleryDestination
+import com.linz.smartgallery.domain.presentation.GalleryPresentation
+import com.linz.smartgallery.domain.presentation.GalleryScope
+import com.linz.smartgallery.domain.presentation.MediaFilter
+import com.linz.smartgallery.domain.presentation.PeriodFilter
+import com.linz.smartgallery.domain.presentation.SelectionDetails
 import com.linz.smartgallery.domain.util.formatBytes
 import com.linz.smartgallery.domain.util.formatDuration
-import com.linz.smartgallery.domain.selection.calculateSelectionSummary
 import com.linz.smartgallery.media.permission.MediaAccessLevel
 import com.linz.smartgallery.media.permission.MediaPermissionStatus
 import com.linz.smartgallery.media.thumbnail.ThumbnailLoader
@@ -66,9 +90,15 @@ import com.linz.smartgallery.ui.gallery.GalleryBenchmarkTracker
 import com.linz.smartgallery.ui.library.MediaLibraryUiState
 import com.linz.smartgallery.ui.library.MediaLibraryViewModel
 import com.linz.smartgallery.ui.viewer.MediaViewer
-import kotlinx.coroutines.flow.first
+import java.text.DateFormat
 import java.text.NumberFormat
+import java.util.Date
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
+private enum class Picker { GROUPING, SORTING, MEDIA, PERIOD }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LinzSmartGalleryApp(
     viewModel: MediaLibraryViewModel,
@@ -79,448 +109,376 @@ fun LinzSmartGalleryApp(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val gridState = rememberLazyGridState()
+    val allGridState = rememberLazyGridState()
+    val albumGridState = rememberLazyGridState()
+    val albumsGridState = rememberLazyGridState()
+    var destination by rememberSaveable { mutableStateOf(GalleryDestination.ALL) }
     var viewerIndex by rememberSaveable { mutableIntStateOf(-1) }
     var viewerRequestedAt by remember { mutableLongStateOf(0L) }
+    var albumsRequestedAt by remember { mutableLongStateOf(0L) }
     var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var picker by remember { mutableStateOf<Picker?>(null) }
+    var searchVisible by rememberSaveable { mutableStateOf(false) }
+    var searchText by rememberSaveable { mutableStateOf("") }
+    var detailsVisible by remember { mutableStateOf(false) }
     val success = uiState as? MediaLibraryUiState.Success
-    LaunchedEffect(success?.organization?.orderedItems) {
-        val availableKeys = success?.organization?.orderedItems
-            ?.mapTo(HashSet(), ::mediaKey)
-            .orEmpty()
-        selectedKeys = selectedKeys.intersect(availableKeys)
+    val scope = success?.query?.scope
+    val inAlbum = scope is GalleryScope.Album
+    val visibleItems = success?.organization?.orderedItems.orEmpty()
+
+    LaunchedEffect(searchText) {
+        delay(300)
+        viewModel.setSearch(searchText)
     }
-    if (success != null && viewerIndex in success.organization.orderedItems.indices) {
+    LaunchedEffect(visibleItems) {
+        selectedKeys = selectedKeys.intersect(visibleItems.mapTo(HashSet(), ::mediaKey))
+    }
+    LaunchedEffect(success?.groupingMode, success?.sortingMode, success?.query) {
+        if (success != null) (if (inAlbum) albumGridState else allGridState).scrollToItem(0)
+    }
+    BackHandler(enabled = inAlbum) {
+        selectedKeys = emptySet()
+        searchText = ""
+        viewModel.showAllMedia()
+    }
+
+    if (success != null && viewerIndex in visibleItems.indices) {
         MediaViewer(
-            items = success.organization.orderedItems,
+            items = visibleItems,
             initialIndex = viewerIndex,
             requestedAtNanos = viewerRequestedAt,
             onClose = { viewerIndex = -1 },
         )
         return
     }
-    MediaLibraryScreen(
-        uiState = uiState,
-        thumbnailLoader = thumbnailLoader,
-        benchmarkTracker = benchmarkTracker,
-        onRequestPermissions = onRequestPermissions,
-        onOpenAppSettings = onOpenAppSettings,
-        onRefresh = viewModel::refreshLibrary,
-        onGroupingChanged = viewModel::setGroupingMode,
-        onSortingChanged = viewModel::setSortingMode,
-        gridState = gridState,
-        onOpenMedia = { item ->
-            viewerRequestedAt = System.nanoTime()
-            viewerIndex = (uiState as? MediaLibraryUiState.Success)
-                ?.organization?.orderedItems?.indexOfFirst { it.mediaType == item.mediaType && it.id == item.id }
-                ?: -1
-        },
-        selectedKeys = selectedKeys,
-        onToggleSelection = { item ->
-            val startedAt = System.nanoTime()
-            val key = mediaKey(item)
-            selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
-            android.util.Log.i(SELECTION_TAG, "Selection updated: count=${selectedKeys.size}, model=${elapsedMillis(startedAt)} ms")
-        },
-        onSelectAll = {
-            val startedAt = System.nanoTime()
-            selectedKeys = (uiState as? MediaLibraryUiState.Success)
-                ?.organization?.orderedItems?.mapTo(LinkedHashSet(), ::mediaKey).orEmpty()
-            android.util.Log.i(SELECTION_TAG, "All media selected: count=${selectedKeys.size}, model=${elapsedMillis(startedAt)} ms")
-        },
-        onSelectGroup = { group ->
-            val startedAt = System.nanoTime()
-            selectedKeys = selectedKeys + group.items.map(::mediaKey)
-            android.util.Log.i(SELECTION_TAG, "Group selected: count=${group.items.size}, total=${selectedKeys.size}, model=${elapsedMillis(startedAt)} ms")
-        },
-        onClearSelection = { selectedKeys = emptySet() },
+
+    val selectedItems = remember(selectedKeys, visibleItems) {
+        visibleItems.filter { mediaKey(it) in selectedKeys }
+    }
+    val selectionDetails = remember(selectedItems) { GalleryPresentation.selectionDetails(selectedItems) }
+
+    Scaffold(
         modifier = modifier,
+        topBar = {
+            if (success != null) {
+                Column {
+                    GalleryTopBar(
+                        title = when {
+                            selectedKeys.isNotEmpty() -> "${formatCount(selectedKeys.size.toLong())} selecionados"
+                            inAlbum -> scope.name
+                            destination == GalleryDestination.ALBUMS -> "Álbuns"
+                            else -> "LINZ Smart Gallery"
+                        },
+                        showBack = inAlbum,
+                        selectionActive = selectedKeys.isNotEmpty(),
+                        onBack = { selectedKeys = emptySet(); searchText = ""; viewModel.showAllMedia() },
+                        onDetails = { detailsVisible = true },
+                        onSelectAll = { selectedKeys = visibleItems.mapTo(LinkedHashSet(), ::mediaKey) },
+                        onClearSelection = { selectedKeys = emptySet() },
+                        onPick = { picker = it },
+                        onSearch = { searchVisible = !searchVisible },
+                        onRefresh = viewModel::refreshLibrary,
+                    )
+                    if (searchVisible && (destination == GalleryDestination.ALL || inAlbum)) {
+                        TextField(
+                            value = searchText,
+                            onValueChange = { searchText = it },
+                            placeholder = { Text("Buscar por nome") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            if (success != null && !inAlbum && selectedKeys.isEmpty()) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = destination == GalleryDestination.ALL,
+                        onClick = { destination = GalleryDestination.ALL; viewModel.showAllMedia() },
+                        icon = { Text("▦") },
+                        label = { Text("Tudo") },
+                    )
+                    NavigationBarItem(
+                        selected = destination == GalleryDestination.ALBUMS,
+                        onClick = { albumsRequestedAt = System.nanoTime(); destination = GalleryDestination.ALBUMS; viewModel.showAllMedia() },
+                        icon = { Text("▣") },
+                        label = { Text("Álbuns") },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        if (success != null && destination == GalleryDestination.ALBUMS && !inAlbum) {
+            AlbumGrid(
+                albums = success.albums,
+                thumbnailLoader = thumbnailLoader,
+                gridState = albumsGridState,
+                requestedAtNanos = albumsRequestedAt,
+                onOpen = { album -> viewModel.openAlbum(album.key, album.name) },
+                modifier = Modifier.padding(padding),
+            )
+        } else {
+            MediaLibraryContent(
+                uiState = uiState,
+                thumbnailLoader = thumbnailLoader,
+                benchmarkTracker = benchmarkTracker,
+                onRequestPermissions = onRequestPermissions,
+                onOpenAppSettings = onOpenAppSettings,
+                onRefresh = viewModel::refreshLibrary,
+                gridState = if (inAlbum) albumGridState else allGridState,
+                selectedKeys = selectedKeys,
+                onToggleSelection = { item ->
+                    val key = mediaKey(item)
+                    selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+                },
+                onSelectGroup = { group -> selectedKeys = selectedKeys + group.items.map(::mediaKey) },
+                onOpenMedia = { item ->
+                    viewerRequestedAt = System.nanoTime()
+                    viewerIndex = visibleItems.indexOfFirst { mediaKey(it) == mediaKey(item) }
+                },
+                modifier = Modifier.padding(padding),
+            )
+        }
+    }
+
+    picker?.let { active ->
+        ChoiceDialog(
+            title = pickerTitle(active),
+            choices = pickerChoices(active),
+            selected = pickerSelected(active, success),
+            onDismiss = { picker = null },
+            onSelect = { value ->
+                when (active) {
+                    Picker.GROUPING -> viewModel.setGroupingMode(GroupingMode.valueOf(value))
+                    Picker.SORTING -> viewModel.setSortingMode(SortingMode.valueOf(value))
+                    Picker.MEDIA -> viewModel.setMediaFilter(MediaFilter.valueOf(value))
+                    Picker.PERIOD -> viewModel.setPeriodFilter(PeriodFilter.valueOf(value))
+                }
+                picker = null
+            },
+        )
+    }
+    if (detailsVisible) {
+        SelectionDetailsDialog(selectionDetails, onDismiss = { detailsVisible = false })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GalleryTopBar(
+    title: String,
+    showBack: Boolean,
+    selectionActive: Boolean,
+    onBack: () -> Unit,
+    onDetails: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onPick: (Picker) -> Unit,
+    onSearch: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    TopAppBar(
+        title = { Text(title, maxLines = 1) },
+        navigationIcon = { if (showBack) TextButton(onClick = onBack) { Text("←") } },
+        actions = {
+            if (selectionActive) {
+                TextButton(onClick = onDetails) { Text("Detalhes") }
+                TextButton(onClick = onSelectAll) { Text("Tudo") }
+                TextButton(onClick = onClearSelection) { Text("Limpar") }
+            } else {
+                TextButton(onClick = { expanded = true }) { Text("⋮", style = MaterialTheme.typography.headlineSmall) }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    DropdownMenuItem(text = { Text("Agrupar por") }, onClick = { expanded = false; onPick(Picker.GROUPING) })
+                    DropdownMenuItem(text = { Text("Ordenar por") }, onClick = { expanded = false; onPick(Picker.SORTING) })
+                    DropdownMenuItem(text = { Text("Filtrar por tipo") }, onClick = { expanded = false; onPick(Picker.MEDIA) })
+                    DropdownMenuItem(text = { Text("Filtrar por período") }, onClick = { expanded = false; onPick(Picker.PERIOD) })
+                    DropdownMenuItem(text = { Text("Buscar") }, onClick = { expanded = false; onSearch() })
+                    DropdownMenuItem(text = { Text("Atualizar biblioteca") }, onClick = { expanded = false; onRefresh() })
+                }
+            }
+        },
     )
 }
 
 @Composable
-private fun MediaLibraryScreen(
+private fun MediaLibraryContent(
     uiState: MediaLibraryUiState,
     thumbnailLoader: ThumbnailLoader,
     benchmarkTracker: GalleryBenchmarkTracker,
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onRefresh: () -> Unit,
-    onGroupingChanged: (GroupingMode) -> Unit,
-    onSortingChanged: (SortingMode) -> Unit,
-    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
-    onOpenMedia: (MediaItem) -> Unit,
+    gridState: LazyGridState,
     selectedKeys: Set<String>,
     onToggleSelection: (MediaItem) -> Unit,
-    onSelectAll: () -> Unit,
     onSelectGroup: (MediaGroup) -> Unit,
-    onClearSelection: () -> Unit,
-    modifier: Modifier = Modifier,
+    onOpenMedia: (MediaItem) -> Unit,
+    modifier: Modifier,
 ) {
-    Scaffold(modifier = modifier) { innerPadding ->
-        when (uiState) {
-            is MediaLibraryUiState.Success -> GalleryGrid(
-                permissionStatus = uiState.permissionStatus,
-                snapshot = uiState.snapshot,
-                organization = uiState.organization,
-                thumbnailLoader = thumbnailLoader,
-                benchmarkTracker = benchmarkTracker,
-                onRefresh = onRefresh,
-                onManagePartialAccess = onRequestPermissions,
-                isSyncing = uiState.isSyncing,
-                onGroupingChanged = onGroupingChanged,
-                onSortingChanged = onSortingChanged,
-                gridState = gridState,
-                onOpenMedia = onOpenMedia,
-                selectedKeys = selectedKeys,
-                onToggleSelection = onToggleSelection,
-                onSelectAll = onSelectAll,
-                onSelectGroup = onSelectGroup,
-                onClearSelection = onClearSelection,
-                modifier = Modifier.padding(innerPadding),
-            )
-
-            is MediaLibraryUiState.Empty -> StateColumn(Modifier.padding(innerPadding)) {
-                AppTitle()
-                LibrarySummary(uiState.permissionStatus, uiState.snapshot)
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = stringResource(R.string.empty_library),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(20.dp))
-                Button(onClick = onRefresh) { Text(stringResource(R.string.refresh_library)) }
-                if (uiState.isSyncing) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(stringResource(R.string.syncing_library))
-                }
-            }
-
-            MediaLibraryUiState.PermissionRequired -> StateColumn(Modifier.padding(innerPadding)) {
-                PermissionContent(false, false, onRequestPermissions, onOpenAppSettings)
-            }
-
-            is MediaLibraryUiState.PermissionDenied -> StateColumn(Modifier.padding(innerPadding)) {
-                PermissionContent(
-                    true,
-                    uiState.openSettingsSuggested,
-                    onRequestPermissions,
-                    onOpenAppSettings,
-                )
-            }
-
-            MediaLibraryUiState.Unknown,
-            MediaLibraryUiState.RequestingPermission,
-            is MediaLibraryUiState.Loading,
-            -> StateColumn(Modifier.padding(innerPadding)) {
-                AppTitle()
-                CircularProgressIndicator()
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    if (uiState is MediaLibraryUiState.Loading) {
-                        stringResource(R.string.analyzing_library)
-                    } else {
-                        stringResource(R.string.checking_access)
-                    },
-                )
-            }
-
-            is MediaLibraryUiState.Error -> StateColumn(Modifier.padding(innerPadding)) {
-                AppTitle()
-                Text(stringResource(R.string.error_title), style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(8.dp))
-                Text(uiState.message, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(20.dp))
-                Button(onClick = onRefresh) { Text(stringResource(R.string.try_again)) }
-            }
-        }
+    when (uiState) {
+        is MediaLibraryUiState.Success -> GalleryGrid(
+            state = uiState,
+            thumbnailLoader = thumbnailLoader,
+            benchmarkTracker = benchmarkTracker,
+            gridState = gridState,
+            selectedKeys = selectedKeys,
+            onToggleSelection = onToggleSelection,
+            onSelectGroup = onSelectGroup,
+            onOpenMedia = onOpenMedia,
+            modifier = modifier,
+        )
+        is MediaLibraryUiState.Empty -> StateColumn(modifier) { Text("Biblioteca vazia"); Button(onClick = onRefresh) { Text("Atualizar") } }
+        MediaLibraryUiState.PermissionRequired -> StateColumn(modifier) { PermissionContent(false, false, onRequestPermissions, onOpenAppSettings) }
+        is MediaLibraryUiState.PermissionDenied -> StateColumn(modifier) { PermissionContent(true, uiState.openSettingsSuggested, onRequestPermissions, onOpenAppSettings) }
+        MediaLibraryUiState.Unknown, MediaLibraryUiState.RequestingPermission, is MediaLibraryUiState.Loading -> StateColumn(modifier) { CircularProgressIndicator(); Text("Analisando biblioteca…") }
+        is MediaLibraryUiState.Error -> StateColumn(modifier) { Text(uiState.message); Button(onClick = onRefresh) { Text("Tentar novamente") } }
     }
 }
 
 @Composable
 private fun GalleryGrid(
-    permissionStatus: MediaPermissionStatus,
-    snapshot: MediaLibrarySnapshot,
-    organization: OrganizedGallery,
+    state: MediaLibraryUiState.Success,
     thumbnailLoader: ThumbnailLoader,
     benchmarkTracker: GalleryBenchmarkTracker,
-    onRefresh: () -> Unit,
-    onManagePartialAccess: () -> Unit,
-    isSyncing: Boolean,
-    onGroupingChanged: (GroupingMode) -> Unit,
-    onSortingChanged: (SortingMode) -> Unit,
-    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
-    onOpenMedia: (MediaItem) -> Unit,
+    gridState: LazyGridState,
     selectedKeys: Set<String>,
     onToggleSelection: (MediaItem) -> Unit,
-    onSelectAll: () -> Unit,
     onSelectGroup: (MediaGroup) -> Unit,
-    onClearSelection: () -> Unit,
-    modifier: Modifier = Modifier,
+    onOpenMedia: (MediaItem) -> Unit,
+    modifier: Modifier,
 ) {
-    val selectionSummary = remember(selectedKeys, organization.orderedItems) {
-        calculateSelectionSummary(
-            organization.orderedItems.asSequence()
-                .filter { mediaKey(it) in selectedKeys }
-                .map(MediaItem::sizeBytes)
-                .asIterable(),
-        )
-    }
-    LaunchedEffect(organization.orderedItems) {
-        benchmarkTracker.onFirstData(organization.orderedItems.size)
-    }
+    val organization = state.organization
+    var fastScrolling by remember { mutableStateOf(false) }
+    LaunchedEffect(organization.orderedItems) { benchmarkTracker.onFirstData(organization.orderedItems.size) }
     LaunchedEffect(gridState, organization.orderedItems) {
         snapshotFlow {
-            gridState.layoutInfo.visibleItemsInfo
-                .mapNotNull { it.key as? String }
-                .filter { it.startsWith(MEDIA_KEY_PREFIX) }
-                .toSet()
+            gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+                .filter { it.startsWith("media:") }.toSet()
         }.first { it.isNotEmpty() }.also(benchmarkTracker::onInitialViewport)
+        delay(5_000L)
+        benchmarkTracker.onInitialViewportTimeout()
     }
+    Box(modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(104.dp),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            item(key = "context", span = { GridItemSpan(maxLineSpan) }) {
+                GalleryContextHeader(state)
+            }
+            organization.groups.forEach { group ->
+                if (organization.groupingMode != GroupingMode.NONE) {
+                    item(key = "group:${group.key}", span = { GridItemSpan(maxLineSpan) }) {
+                        GroupHeader(group, selectedKeys) { onSelectGroup(group) }
+                    }
+                }
+                items(group.items, key = { mediaKey(it) }, contentType = { it.mediaType }) { media ->
+                    MediaCell(
+                        item = media,
+                        thumbnailLoader = thumbnailLoader,
+                        selected = mediaKey(media) in selectedKeys,
+                        selectionActive = selectedKeys.isNotEmpty(),
+                        allowThumbnail = !fastScrolling,
+                        onLoaded = { benchmarkTracker.onThumbnailLoaded(mediaKey(media)) },
+                        onFailed = { benchmarkTracker.onThumbnailFailed(mediaKey(media)) },
+                        onClick = { if (selectedKeys.isEmpty()) onOpenMedia(media) else onToggleSelection(media) },
+                        onLongClick = { onToggleSelection(media) },
+                    )
+                }
+            }
+        }
+        if (organization.orderedItems.isNotEmpty()) FastScroller(organization, gridState) { fastScrolling = it }
+    }
+}
 
+@Composable
+private fun GalleryContextHeader(state: MediaLibraryUiState.Success) {
+    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("${formatCount(state.organization.orderedItems.size.toLong())} mídias", style = MaterialTheme.typography.titleMedium)
+        if (state.isSyncing) Text("Atualizando…", color = MaterialTheme.colorScheme.primary)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (state.query.mediaFilter != MediaFilter.ALL) FilterChip(true, {}, { Text(mediaFilterLabel(state.query.mediaFilter)) })
+            if (state.query.periodFilter != PeriodFilter.ANY) FilterChip(true, {}, { Text(periodLabel(state.query.periodFilter)) })
+            if (state.query.search.isNotBlank()) FilterChip(true, {}, { Text("Busca: ${state.query.search}") })
+        }
+        if (state.organization.orderedItems.isEmpty()) {
+            Text(emptyMessage(state), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun AlbumGrid(
+    albums: List<AlbumSummary>,
+    thumbnailLoader: ThumbnailLoader,
+    gridState: LazyGridState,
+    requestedAtNanos: Long,
+    onOpen: (AlbumSummary) -> Unit,
+    modifier: Modifier,
+) {
+    if (albums.isEmpty()) return StateColumn(modifier) { Text("Nenhum álbum encontrado.") }
+    var firstCoverLogged by remember(albums) { mutableStateOf(false) }
+    LaunchedEffect(albums, requestedAtNanos) {
+        if (requestedAtNanos > 0L) android.util.Log.i("AlbumBenchmark", "Album cards available: ${elapsedMillis(requestedAtNanos)} ms, ${albums.size} albums")
+    }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 104.dp),
+        columns = GridCells.Adaptive(156.dp),
         state = gridState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        contentPadding = PaddingValues(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
-            GalleryHeader(
-                permissionStatus = permissionStatus,
-                snapshot = snapshot,
-                onRefresh = onRefresh,
-                onManagePartialAccess = onManagePartialAccess,
-                isSyncing = isSyncing,
-                groupingMode = organization.groupingMode,
-                sortingMode = organization.sortingMode,
-                onGroupingChanged = onGroupingChanged,
-                onSortingChanged = onSortingChanged,
-                selectionSummary = selectionSummary,
-                onSelectAll = onSelectAll,
-                onClearSelection = onClearSelection,
-            )
+        items(albums, key = AlbumSummary::key, contentType = { "album" }) { album ->
+            AlbumCard(
+                album,
+                thumbnailLoader,
+                onLoaded = {
+                    if (!firstCoverLogged && requestedAtNanos > 0L) {
+                        firstCoverLogged = true
+                        android.util.Log.i("AlbumBenchmark", "First album cover: ${elapsedMillis(requestedAtNanos)} ms")
+                    }
+                },
+            ) { onOpen(album) }
         }
-        organization.groups.forEach { group ->
-            if (organization.groupingMode != GroupingMode.NONE) {
-                item(key = "group:${group.key}", span = { GridItemSpan(maxLineSpan) }) {
-                    GroupHeader(group, selectedKeys, onSelectGroup)
-                }
+    }
+}
+
+@Composable
+private fun AlbumCard(album: AlbumSummary, loader: ThumbnailLoader, onLoaded: () -> Unit, onClick: () -> Unit) {
+    var size by remember { mutableIntStateOf(0) }
+    Card(onClick = onClick) {
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f).onSizeChanged { size = it.width }) {
+                if (size > 0) loader.Thumbnail(album.cover, size, album.name, onLoaded, {}, Modifier.fillMaxSize())
             }
-            items(
-                items = group.items,
-                key = { mediaKey(it) },
-                contentType = { it.mediaType },
-            ) { media ->
-                MediaCell(
-                    item = media,
-                    thumbnailLoader = thumbnailLoader,
-                    onThumbnailLoaded = { benchmarkTracker.onThumbnailLoaded(mediaKey(media)) },
-                    onThumbnailFailed = { benchmarkTracker.onThumbnailFailed(mediaKey(media)) },
-                    selected = mediaKey(media) in selectedKeys,
-                    selectionActive = selectedKeys.isNotEmpty(),
-                    onClick = {
-                        if (selectedKeys.isEmpty()) onOpenMedia(media) else onToggleSelection(media)
-                    },
-                    onLongClick = { onToggleSelection(media) },
-                )
+            Column(Modifier.padding(10.dp)) {
+                Text(album.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text("${formatCount(album.itemCount.toLong())} itens", style = MaterialTheme.typography.bodySmall)
+                Text(formatBytes(album.totalSizeBytes), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
 
 @Composable
-private fun GalleryHeader(
-    permissionStatus: MediaPermissionStatus,
-    snapshot: MediaLibrarySnapshot,
-    onRefresh: () -> Unit,
-    onManagePartialAccess: () -> Unit,
-    isSyncing: Boolean,
-    groupingMode: GroupingMode,
-    sortingMode: SortingMode,
-    onGroupingChanged: (GroupingMode) -> Unit,
-    onSortingChanged: (SortingMode) -> Unit,
-    selectionSummary: com.linz.smartgallery.domain.selection.SelectionSummary,
-    onSelectAll: () -> Unit,
-    onClearSelection: () -> Unit,
-) {
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) {
-        if (selectionSummary.count > 0) {
-            SelectionBar(selectionSummary, onSelectAll, onClearSelection)
-            Spacer(Modifier.height(12.dp))
-        }
-        AppTitle()
-        Text(
-            text = stringResource(R.string.media_count, formatCount(snapshot.stats.totalCount)),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        if (isSyncing) {
-            Text(
-                text = stringResource(R.string.syncing_library),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "${formatCount(snapshot.stats.imageCount)} ${stringResource(R.string.images).lowercase()} · ${formatBytes(snapshot.stats.imageSizeBytes)}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(
-                text = "${formatCount(snapshot.stats.videoCount)} ${stringResource(R.string.videos).lowercase()} · ${formatBytes(snapshot.stats.videoSizeBytes)}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Text(
-            text = stringResource(
-                R.string.access_summary,
-                accessLabel(permissionStatus),
-                snapshot.scanDurationMillis,
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onRefresh) { Text(stringResource(R.string.refresh_library)) }
-            if (permissionStatus.level == MediaAccessLevel.PARTIAL) {
-                OutlinedButton(onClick = onManagePartialAccess) {
-                    Text(stringResource(R.string.manage_available_media))
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        GalleryOrganizationControls(
-            groupingMode,
-            sortingMode,
-            onGroupingChanged,
-            onSortingChanged,
-        )
-    }
-}
-
-@Composable
-private fun SelectionBar(
-    summary: com.linz.smartgallery.domain.selection.SelectionSummary,
-    onSelectAll: () -> Unit,
-    onClearSelection: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.medium)
-            .padding(12.dp),
-    ) {
-        Text(
-            "${formatCount(summary.count.toLong())} selecionados · ${formatBytes(summary.knownSizeBytes)}",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        if (summary.unknownSizeCount > 0) {
-            Text(
-                "${formatCount(summary.unknownSizeCount.toLong())} sem tamanho conhecido",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onSelectAll) { Text("Selecionar tudo") }
-            OutlinedButton(onClick = onClearSelection) { Text("Limpar") }
-        }
-    }
-}
-
-@Composable
-private fun GalleryOrganizationControls(
-    groupingMode: GroupingMode,
-    sortingMode: SortingMode,
-    onGroupingChanged: (GroupingMode) -> Unit,
-    onSortingChanged: (SortingMode) -> Unit,
-) {
-    var groupingExpanded by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var sortingExpanded by remember { androidx.compose.runtime.mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box {
-            OutlinedButton(onClick = { groupingExpanded = true }) {
-                Text("Agrupar: ${groupingLabel(groupingMode)}")
-            }
-            DropdownMenu(expanded = groupingExpanded, onDismissRequest = { groupingExpanded = false }) {
-                GroupingMode.entries.forEach { mode ->
-                    DropdownMenuItem(
-                        text = { Text(groupingLabel(mode)) },
-                        onClick = { groupingExpanded = false; onGroupingChanged(mode) },
-                    )
-                }
-            }
-        }
-        Box {
-            OutlinedButton(onClick = { sortingExpanded = true }) {
-                Text("Ordenar: ${sortingLabel(sortingMode)}")
-            }
-            DropdownMenu(expanded = sortingExpanded, onDismissRequest = { sortingExpanded = false }) {
-                SortingMode.entries.forEach { mode ->
-                    DropdownMenuItem(
-                        text = { Text(sortingLabel(mode)) },
-                        onClick = { sortingExpanded = false; onSortingChanged(mode) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GroupHeader(
-    group: MediaGroup,
-    selectedKeys: Set<String>,
-    onSelectGroup: (MediaGroup) -> Unit,
-) {
-    val selectedCount = remember(selectedKeys, group.items) {
-        group.items.count { mediaKey(it) in selectedKeys }
-    }
+private fun GroupHeader(group: MediaGroup, selectedKeys: Set<String>, onSelect: () -> Unit) {
+    val selected = remember(selectedKeys, group.items) { group.items.count { mediaKey(it) in selectedKeys } }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(group.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                "${formatCount(group.items.size.toLong())} itens · ${formatBytes(group.totalSizeBytes)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedButton(
-                onClick = { onSelectGroup(group) },
-                enabled = selectedCount < group.items.size,
-            ) {
-                Text(if (selectedCount == 0) "Selecionar grupo" else "$selectedCount selecionados")
-            }
-        }
+        Column { Text(group.title, fontWeight = FontWeight.SemiBold); Text("${formatCount(group.items.size.toLong())} itens · ${formatBytes(group.totalSizeBytes)}", style = MaterialTheme.typography.bodySmall) }
+        TextButton(onClick = onSelect, enabled = selected < group.items.size) { Text(if (selected == 0) "Selecionar grupo" else "$selected selecionados") }
     }
-}
-
-private fun groupingLabel(mode: GroupingMode): String = when (mode) {
-    GroupingMode.NONE -> "Nenhum"
-    GroupingMode.YEAR -> "Ano"
-    GroupingMode.MONTH -> "Mês"
-    GroupingMode.DAY -> "Dia"
-    GroupingMode.FOLDER -> "Pasta"
-}
-
-private fun sortingLabel(mode: SortingMode): String = when (mode) {
-    SortingMode.NEWEST -> "Mais recentes"
-    SortingMode.OLDEST -> "Mais antigos"
-    SortingMode.LARGEST -> "Maiores"
-    SortingMode.SMALLEST -> "Menores"
-    SortingMode.NAME_ASC -> "Nome A–Z"
-    SortingMode.NAME_DESC -> "Nome Z–A"
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -528,182 +486,164 @@ private fun sortingLabel(mode: SortingMode): String = when (mode) {
 private fun MediaCell(
     item: MediaItem,
     thumbnailLoader: ThumbnailLoader,
-    onThumbnailLoaded: () -> Unit,
-    onThumbnailFailed: () -> Unit,
     selected: Boolean,
     selectionActive: Boolean,
+    allowThumbnail: Boolean,
+    onLoaded: () -> Unit,
+    onFailed: () -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    var requestedSizePx by remember { mutableIntStateOf(0) }
-    val durationLabel = remember(item.durationMs) {
-        item.durationMs?.takeIf { it > 0L }?.let(::formatDuration)
-    }
+    var size by remember { mutableIntStateOf(0) }
+    val duration = remember(item.durationMs) { item.durationMs?.takeIf { it > 0 }?.let(::formatDuration) }
     Box(
-        modifier = Modifier
-            .aspectRatio(1f)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .onSizeChanged { requestedSizePx = minOf(it.width, it.height) }
-            .clip(MaterialTheme.shapes.extraSmall),
+        Modifier.aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .onSizeChanged { size = minOf(it.width, it.height) }.clip(MaterialTheme.shapes.extraSmall),
     ) {
-        if (requestedSizePx > 0) {
-            thumbnailLoader.Thumbnail(
-                item = item,
-                requestedSizePx = requestedSizePx,
-                contentDescription = item.displayName,
-                onSuccess = onThumbnailLoaded,
-                onError = onThumbnailFailed,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            )
-        }
-        if (item.mediaType == MediaType.VIDEO) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(5.dp)
-                    .background(Color.Black.copy(alpha = 0.68f), MaterialTheme.shapes.extraSmall)
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text("▶", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                durationLabel?.let {
-                    Text(
-                        text = it,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-        }
+        if (size > 0 && allowThumbnail) thumbnailLoader.Thumbnail(item, size, item.displayName, onLoaded, onFailed, Modifier.fillMaxSize())
+        else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant))
+        if (item.mediaType == MediaType.VIDEO) Text(
+            "▶ ${duration.orEmpty()}",
+            color = Color.White,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = .68f)).padding(4.dp),
+        )
         if (selected) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
-            )
-            Text(
-                text = "✓",
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(7.dp)
-                    .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                color = MaterialTheme.colorScheme.onPrimary,
-                fontWeight = FontWeight.Bold,
-            )
-        } else if (selectionActive) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .background(Color.Black.copy(alpha = 0.35f), MaterialTheme.shapes.extraSmall)
-                    .padding(6.dp),
-            )
-        }
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = .32f)))
+            Text("✓", color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).background(MaterialTheme.colorScheme.primary).padding(5.dp))
+        } else if (selectionActive) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).width(12.dp).height(12.dp).background(Color.Black.copy(alpha = .35f)))
     }
 }
 
 @Composable
-private fun LibrarySummary(
-    permissionStatus: MediaPermissionStatus,
-    snapshot: MediaLibrarySnapshot,
+private fun FastScroller(
+    organization: OrganizedGallery,
+    gridState: LazyGridState,
+    onDraggingChanged: (Boolean) -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text(stringResource(R.string.media_count, formatCount(snapshot.stats.totalCount)))
-            Text(formatBytes(snapshot.stats.totalSizeBytes))
-            Text(accessLabel(permissionStatus), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    var heightPx by remember { mutableIntStateOf(1) }
+    var dragProgress by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var targetIndex by remember { mutableIntStateOf(-1) }
+    var lastSeekNanos by remember { mutableLongStateOf(0L) }
+    val totalLazyItems = organization.orderedItems.size + organization.groups.size + 1
+    LaunchedEffect(targetIndex) {
+        if (targetIndex >= 0) gridState.scrollToItem(targetIndex.coerceAtMost(totalLazyItems - 1))
     }
-}
-
-@Composable
-private fun PermissionContent(
-    denied: Boolean,
-    openSettingsSuggested: Boolean,
-    onRequestPermissions: () -> Unit,
-    onOpenAppSettings: () -> Unit,
-) {
-    AppTitle()
-    Text(
-        text = stringResource(if (denied) R.string.access_denied_title else R.string.permission_title),
-        style = MaterialTheme.typography.titleLarge,
-        textAlign = TextAlign.Center,
-    )
-    Spacer(Modifier.height(12.dp))
-    Text(
-        text = stringResource(
-            if (denied) R.string.access_denied_description else R.string.permission_description,
-        ),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-    )
-    Spacer(Modifier.height(24.dp))
-    if (openSettingsSuggested) {
-        Button(onClick = onOpenAppSettings) { Text(stringResource(R.string.open_app_settings)) }
-    } else {
-        Button(onClick = onRequestPermissions) {
+    fun seek(y: Float) {
+        dragProgress = (y / heightPx).coerceIn(0f, 1f)
+        val now = System.nanoTime()
+        if (now - lastSeekNanos < 300_000_000L) return
+        lastSeekNanos = now
+        targetIndex = (dragProgress * (totalLazyItems - 1)).toInt()
+    }
+    val position = if (dragging) dragProgress else (gridState.firstVisibleItemIndex.toFloat() / totalLazyItems.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val mediaIndex = (position * organization.orderedItems.lastIndex.coerceAtLeast(0)).toInt()
+    Box(Modifier.fillMaxSize()) {
+        if (dragging) {
             Text(
-                stringResource(
-                    if (denied) R.string.try_permission_again else R.string.allow_library_access,
-                ),
+                GalleryPresentation.fastScrollLabel(organization.orderedItems[mediaIndex], organization.groupingMode, organization.sortingMode),
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 48.dp).background(MaterialTheme.colorScheme.inverseSurface, MaterialTheme.shapes.small).padding(10.dp),
+                color = MaterialTheme.colorScheme.inverseOnSurface,
+            )
+        }
+        Box(
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(40.dp).onSizeChanged { heightPx = it.height }
+                .pointerInput(totalLazyItems) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragging = true; onDraggingChanged(true); seek(it.y) },
+                        onVerticalDrag = { change, _ -> change.consume(); seek(change.position.y) },
+                        onDragEnd = {
+                            targetIndex = (dragProgress * (totalLazyItems - 1)).toInt()
+                            dragging = false
+                            onDraggingChanged(false)
+                            android.util.Log.i("GalleryFastScroll", "Fast scroll completed: target=$targetIndex, total=$totalLazyItems")
+                        },
+                        onDragCancel = { dragging = false; onDraggingChanged(false) },
+                    )
+                },
+        ) {
+            Box(
+                Modifier.align(Alignment.TopEnd)
+                    .graphicsLayer { translationY = (heightPx.toFloat() - size.height).coerceAtLeast(0f) * position }
+                    .padding(end = 4.dp)
+                    .width(8.dp).height(48.dp).background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.small),
             )
         }
     }
 }
 
 @Composable
-private fun AppTitle() {
-    Text(
-        text = stringResource(R.string.app_name),
-        style = MaterialTheme.typography.headlineMedium,
-        modifier = Modifier.fillMaxWidth(),
+private fun SelectionDetailsDialog(details: SelectionDetails, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+        title = { Text(if (details.totalCount == 1) "Detalhes" else "Detalhes da seleção") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${formatCount(details.totalCount.toLong())} ${plural(details.totalCount, "item", "itens")}", style = MaterialTheme.typography.titleMedium)
+                Text("Tamanho total", style = MaterialTheme.typography.labelLarge)
+                Text(formatBytes(details.totalSizeBytes), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                if (details.unknownSizeCount > 0) Text("${details.unknownSizeCount} sem tamanho conhecido")
+                Text("${details.imageCount} ${plural(details.imageCount, "imagem", "imagens")} · ${details.videoCount} ${plural(details.videoCount, "vídeo", "vídeos")} · ${details.gifCount} ${plural(details.gifCount, "GIF", "GIFs")}")
+                if (details.oldestDateMillis != null) Text("Mais antiga: ${formatDate(details.oldestDateMillis)}")
+                if (details.newestDateMillis != null) Text("Mais recente: ${formatDate(details.newestDateMillis)}")
+                Text("${details.folderCount} ${plural(details.folderCount, "álbum/pasta", "álbuns/pastas")}")
+                details.commonFolder?.let { Text("Pasta: $it") }
+                details.commonMimeType?.let { Text("Tipo: $it") }
+            }
+        },
     )
-    Text(
-        text = stringResource(R.string.technical_preview),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.fillMaxWidth(),
+}
+
+@Composable
+private fun ChoiceDialog(title: String, choices: List<Pair<String, String>>, selected: String?, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        title = { Text(title) },
+        text = { Column { choices.forEach { (value, label) -> TextButton(onClick = { onSelect(value) }, Modifier.fillMaxWidth()) { Text(if (value == selected) "✓ $label" else label) } } } },
     )
+}
+
+private fun pickerTitle(picker: Picker) = when (picker) { Picker.GROUPING -> "Agrupar por"; Picker.SORTING -> "Ordenar por"; Picker.MEDIA -> "Filtrar por tipo"; Picker.PERIOD -> "Filtrar por período" }
+private fun pickerChoices(picker: Picker): List<Pair<String, String>> = when (picker) {
+    Picker.GROUPING -> GroupingMode.entries.map { it.name to groupingLabel(it) }
+    Picker.SORTING -> SortingMode.entries.map { it.name to sortingLabel(it) }
+    Picker.MEDIA -> MediaFilter.entries.map { it.name to mediaFilterLabel(it) }
+    Picker.PERIOD -> PeriodFilter.entries.map { it.name to periodLabel(it) }
+}
+private fun pickerSelected(picker: Picker, state: MediaLibraryUiState.Success?): String? = when (picker) {
+    Picker.GROUPING -> state?.groupingMode?.name
+    Picker.SORTING -> state?.sortingMode?.name
+    Picker.MEDIA -> state?.query?.mediaFilter?.name
+    Picker.PERIOD -> state?.query?.periodFilter?.name
+}
+private fun groupingLabel(mode: GroupingMode) = when (mode) { GroupingMode.NONE -> "Sem agrupamento"; GroupingMode.YEAR -> "Ano"; GroupingMode.MONTH -> "Mês"; GroupingMode.DAY -> "Dia"; GroupingMode.FOLDER -> "Pasta/álbum" }
+private fun sortingLabel(mode: SortingMode) = when (mode) { SortingMode.NEWEST -> "Mais recentes"; SortingMode.OLDEST -> "Mais antigos"; SortingMode.LARGEST -> "Maiores"; SortingMode.SMALLEST -> "Menores"; SortingMode.NAME_ASC -> "Nome A–Z"; SortingMode.NAME_DESC -> "Nome Z–A" }
+private fun mediaFilterLabel(filter: MediaFilter) = when (filter) { MediaFilter.ALL -> "Todos"; MediaFilter.IMAGES -> "Imagens"; MediaFilter.VIDEOS -> "Vídeos"; MediaFilter.GIFS -> "GIFs" }
+private fun periodLabel(filter: PeriodFilter) = when (filter) { PeriodFilter.ANY -> "Qualquer período"; PeriodFilter.TODAY -> "Hoje"; PeriodFilter.LAST_7_DAYS -> "Últimos 7 dias"; PeriodFilter.LAST_30_DAYS -> "Últimos 30 dias"; PeriodFilter.THIS_YEAR -> "Este ano" }
+private fun emptyMessage(state: MediaLibraryUiState.Success): String = when {
+    state.query.search.isNotBlank() -> "Nenhum resultado para esta busca."
+    state.query.mediaFilter == MediaFilter.GIFS -> "Nenhum GIF encontrado neste contexto."
+    state.query.mediaFilter == MediaFilter.VIDEOS -> "Nenhum vídeo encontrado neste contexto."
+    state.query.scope is GalleryScope.Album -> "Nenhuma mídia encontrada neste álbum."
+    else -> "Nenhuma mídia corresponde aos filtros."
+}
+
+@Composable
+private fun PermissionContent(denied: Boolean, settings: Boolean, request: () -> Unit, openSettings: () -> Unit) {
+    Text(if (denied) "Acesso não autorizado" else "Acesso à biblioteca necessário", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     Spacer(Modifier.height(16.dp))
+    Button(onClick = if (settings) openSettings else request) { Text(if (settings) "Abrir configurações" else "Permitir acesso") }
 }
 
 @Composable
-private fun StateColumn(
-    modifier: Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        content = content,
-    )
+private fun StateColumn(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, content = content)
 }
 
-@Composable
-private fun accessLabel(permissionStatus: MediaPermissionStatus): String =
-    when (permissionStatus.level) {
-        MediaAccessLevel.FULL -> stringResource(R.string.access_full)
-        MediaAccessLevel.PARTIAL -> stringResource(R.string.access_partial)
-        MediaAccessLevel.DENIED -> stringResource(R.string.access_denied)
-    }
-
+private fun formatDate(millis: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
+private fun elapsedMillis(startedAt: Long): Long = (System.nanoTime() - startedAt) / 1_000_000L
 private fun formatCount(count: Long): String = NumberFormat.getIntegerInstance().format(count)
-
-private fun mediaKey(item: MediaItem): String = "$MEDIA_KEY_PREFIX${item.mediaType}:${item.id}"
-
-private const val MEDIA_KEY_PREFIX = "media:"
-private const val SELECTION_TAG = "MediaSelection"
-
-private fun elapsedMillis(startedAtNanos: Long): Long =
-    (System.nanoTime() - startedAtNanos) / 1_000_000L
+private fun plural(count: Int, singular: String, plural: String): String = if (count == 1) singular else plural
+private fun mediaKey(item: MediaItem): String = "media:${item.mediaType}:${item.id}"
