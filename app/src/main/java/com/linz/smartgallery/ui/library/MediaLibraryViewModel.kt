@@ -13,6 +13,7 @@ import com.linz.smartgallery.domain.gallery.OrganizedGallery
 import com.linz.smartgallery.domain.gallery.SortingMode
 import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
 import com.linz.smartgallery.domain.presentation.AlbumSummary
+import com.linz.smartgallery.domain.presentation.AlbumSortMode
 import com.linz.smartgallery.domain.presentation.GalleryPresentation
 import com.linz.smartgallery.domain.presentation.GalleryQuery
 import com.linz.smartgallery.domain.presentation.GalleryScope
@@ -21,6 +22,17 @@ import com.linz.smartgallery.domain.presentation.PeriodFilter
 import com.linz.smartgallery.media.permission.MediaAccessLevel
 import com.linz.smartgallery.media.permission.MediaPermissionManager
 import com.linz.smartgallery.media.permission.MediaPermissionStatus
+import com.linz.smartgallery.domain.model.MediaItem
+import com.linz.smartgallery.operations.BatchOperationResult
+import com.linz.smartgallery.operations.MediaOperationCoordinator
+import com.linz.smartgallery.operations.MediaOperationRequest
+import com.linz.smartgallery.operations.MediaOperationType
+import com.linz.smartgallery.operations.OperationExecutionStep
+import com.linz.smartgallery.operations.OperationItemResult
+import com.linz.smartgallery.operations.OperationValidationResult
+import com.linz.smartgallery.operations.toOperationSubject
+import com.linz.smartgallery.safety.SessionSafetyManager
+import com.linz.smartgallery.ui.operations.MediaOperationUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -28,6 +40,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
@@ -38,9 +52,15 @@ class MediaLibraryViewModel(
     private val permissionManager: MediaPermissionManager,
     private val repository: MediaRepository,
     private val preferencesStore: GalleryPreferencesStore,
+    private val operationCoordinator: MediaOperationCoordinator,
+    private val sessionSafetyManager: SessionSafetyManager,
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow<MediaLibraryUiState>(MediaLibraryUiState.Unknown)
     val uiState: StateFlow<MediaLibraryUiState> = mutableUiState.asStateFlow()
+    private val mutableOperationState = MutableStateFlow<MediaOperationUiState>(MediaOperationUiState.Idle)
+    val operationState: StateFlow<MediaOperationUiState> = mutableOperationState.asStateFlow()
+    private val mutableAndroidConsentRequests = MutableSharedFlow<android.app.PendingIntent>(extraBufferCapacity = 1)
+    val androidConsentRequests: SharedFlow<android.app.PendingIntent> = mutableAndroidConsentRequests
 
     private var permissionRequestCount = 0
     private var syncJob: Job? = null
@@ -50,11 +70,15 @@ class MediaLibraryViewModel(
     private var groupingMode = initialPreferences.groupingMode
     private var sortingMode = initialPreferences.sortingMode
     private var query = GalleryQuery(mediaFilter = initialPreferences.mediaFilter)
+    private var mediaGridColumns = initialPreferences.mediaGridColumns
+    private var albumGridColumns = initialPreferences.albumGridColumns
+    private var albumSortMode = initialPreferences.albumSortMode
     private var cachedOrganization: OrganizedGallery? = null
     private var cachedItems: List<com.linz.smartgallery.domain.model.MediaItem>? = null
     private var cachedQuery: GalleryQuery? = null
     private var cachedAlbumItems: List<com.linz.smartgallery.domain.model.MediaItem>? = null
     private var cachedAlbums: List<AlbumSummary> = emptyList()
+    private var cachedAlbumSortMode: AlbumSortMode? = null
 
     init {
         viewModelScope.launch {
@@ -130,7 +154,7 @@ class MediaLibraryViewModel(
     fun setMediaFilter(filter: MediaFilter) {
         if (query.mediaFilter == filter) return
         query = query.copy(mediaFilter = filter)
-        preferencesStore.write(groupingMode, sortingMode, filter)
+        persistPreferences()
         reorganizeCurrent()
     }
 
@@ -157,9 +181,124 @@ class MediaLibraryViewModel(
         reorganizeCurrent()
     }
 
+    fun setMediaGridColumns(columns: Int) {
+        val safe = columns.coerceIn(2, 6)
+        if (safe == mediaGridColumns) return
+        mediaGridColumns = safe
+        persistPreferences()
+        updatePresentationPreferences()
+    }
+
+    fun setAlbumGridColumns(columns: Int) {
+        val safe = columns.coerceIn(2, 4)
+        if (safe == albumGridColumns) return
+        albumGridColumns = safe
+        persistPreferences()
+        updatePresentationPreferences()
+    }
+
+    fun setAlbumSortMode(mode: AlbumSortMode) {
+        if (mode == albumSortMode) return
+        albumSortMode = mode
+        persistPreferences()
+        albumJob?.cancel()
+        albumJob = viewModelScope.launch {
+            val state = mutableUiState.value as? MediaLibraryUiState.Success ?: return@launch
+            val startedAt = System.nanoTime()
+            val sorted = withContext(Dispatchers.Default) { GalleryPresentation.sortAlbums(state.albums, mode) }
+            cachedAlbums = sorted
+            cachedAlbumSortMode = mode
+            mutableUiState.value = state.copy(albums = sorted, albumSortMode = mode)
+            Log.i(TAG, "Album sorting completed: mode=$mode, albums=${sorted.size}, elapsed=${(System.nanoTime() - startedAt) / 1_000_000L} ms")
+        }
+    }
+
+    fun requestOperation(
+        type: MediaOperationType,
+        items: List<MediaItem>,
+        destinationRelativePath: String? = null,
+        requestedDisplayName: String? = null,
+    ) {
+        if (mutableOperationState.value !is MediaOperationUiState.Idle &&
+            mutableOperationState.value !is MediaOperationUiState.Completed &&
+            mutableOperationState.value !is MediaOperationUiState.Rejected
+        ) return
+        viewModelScope.launch {
+            mutableOperationState.value = MediaOperationUiState.Validating(type, items.size)
+            when (val validation = operationCoordinator.validate(
+                MediaOperationRequest(type, items.map(MediaItem::toOperationSubject), destinationRelativePath, requestedDisplayName),
+            )) {
+                is OperationValidationResult.Invalid -> mutableOperationState.value = MediaOperationUiState.Rejected(validation.failures)
+                is OperationValidationResult.Valid -> {
+                    if (type == MediaOperationType.RESTORE_FROM_TRASH || !sessionSafetyManager.shouldAskInternalConfirmation(type)) {
+                        executeValidatedOperation(validation.operation)
+                    } else {
+                        mutableOperationState.value = MediaOperationUiState.Confirming(
+                            validation.operation,
+                            SessionSafetyManager.canSuppress(type),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun confirmOperation(suppressForSession: Boolean) {
+        val confirmation = mutableOperationState.value as? MediaOperationUiState.Confirming ?: return
+        if (suppressForSession) sessionSafetyManager.suppressInternalConfirmationForSession(confirmation.operation.type)
+        viewModelScope.launch { executeValidatedOperation(confirmation.operation) }
+    }
+
+    fun cancelOperationConfirmation() {
+        if (mutableOperationState.value is MediaOperationUiState.Confirming) {
+            mutableOperationState.value = MediaOperationUiState.Idle
+        }
+    }
+
+    fun onAndroidConsentResult(granted: Boolean) {
+        val awaiting = mutableOperationState.value as? MediaOperationUiState.AwaitingAndroid ?: return
+        viewModelScope.launch {
+            mutableOperationState.value = MediaOperationUiState.Running(awaiting.type, awaiting.itemCount)
+            handleExecutionStep(operationCoordinator.resumeAfterAndroidConsent(granted))
+        }
+    }
+
+    fun undoTrash(result: BatchOperationResult) {
+        if (result.type != MediaOperationType.TRASH || result.successCount == 0) return
+        // Verification returns the current trashed MediaStore metadata. Revalidate that exact
+        // state instead of reusing the older Room selection snapshot.
+        viewModelScope.launch { requestRestoreSubjects(result) }
+    }
+
+    fun acknowledgeOperationResult() {
+        if (mutableOperationState.value is MediaOperationUiState.Completed ||
+            mutableOperationState.value is MediaOperationUiState.Rejected
+        ) mutableOperationState.value = MediaOperationUiState.Idle
+    }
+
     private fun persistAndReorganize() {
-        preferencesStore.write(groupingMode, sortingMode, query.mediaFilter)
+        persistPreferences()
         reorganizeCurrent()
+    }
+
+    private fun persistPreferences() {
+        preferencesStore.write(
+            groupingMode,
+            sortingMode,
+            query.mediaFilter,
+            mediaGridColumns,
+            albumGridColumns,
+            albumSortMode,
+        )
+    }
+
+    private fun updatePresentationPreferences() {
+        val state = mutableUiState.value as? MediaLibraryUiState.Success ?: return
+        mutableUiState.value = state.copy(
+            mediaGridColumns = mediaGridColumns,
+            albumGridColumns = albumGridColumns,
+            albumSortMode = albumSortMode,
+        )
     }
 
     private fun reorganizeCurrent() {
@@ -266,6 +405,9 @@ class MediaLibraryViewModel(
                 sortingMode = sortingMode,
                 query = query,
                 albums = if (cachedAlbumItems === snapshot.items) cachedAlbums else emptyList(),
+                mediaGridColumns = mediaGridColumns,
+                albumGridColumns = albumGridColumns,
+                albumSortMode = albumSortMode,
             )
         }
         if (canPreviewLoadedOrder) {
@@ -310,11 +452,12 @@ class MediaLibraryViewModel(
     }
 
     private suspend fun albumsFor(snapshot: MediaLibrarySnapshot): List<AlbumSummary> {
-        if (cachedAlbumItems === snapshot.items) return cachedAlbums
+        if (cachedAlbumItems === snapshot.items && cachedAlbumSortMode == albumSortMode) return cachedAlbums
         val startedAt = System.nanoTime()
-        return withContext(Dispatchers.Default) { GalleryPresentation.albums(snapshot.items) }.also {
+        return withContext(Dispatchers.Default) { GalleryPresentation.albums(snapshot.items, albumSortMode) }.also {
             cachedAlbumItems = snapshot.items
             cachedAlbums = it
+            cachedAlbumSortMode = albumSortMode
             Log.i(TAG, "Album aggregation completed: albums=${it.size}, items=${snapshot.items.size}, total=${(System.nanoTime() - startedAt) / 1_000_000L} ms")
         }
     }
@@ -344,13 +487,58 @@ class MediaLibraryViewModel(
         private val permissionManager: MediaPermissionManager,
         private val repository: MediaRepository,
         private val preferencesStore: GalleryPreferencesStore,
+        private val operationCoordinator: MediaOperationCoordinator,
+        private val sessionSafetyManager: SessionSafetyManager,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             require(modelClass.isAssignableFrom(MediaLibraryViewModel::class.java))
-            return MediaLibraryViewModel(permissionManager, repository, preferencesStore) as T
+            return MediaLibraryViewModel(
+                permissionManager,
+                repository,
+                preferencesStore,
+                operationCoordinator,
+                sessionSafetyManager,
+            ) as T
         }
     }
 
     private companion object { const val TAG = "MediaLibraryViewModel" }
+
+    private suspend fun executeValidatedOperation(operation: com.linz.smartgallery.operations.ValidatedMediaOperation) {
+        mutableOperationState.value = MediaOperationUiState.Running(operation.type, operation.subjects.size)
+        handleExecutionStep(operationCoordinator.begin(operation))
+    }
+
+    private suspend fun handleExecutionStep(step: OperationExecutionStep) {
+        when (step) {
+            is OperationExecutionStep.NeedsAndroidConsent -> {
+                mutableOperationState.value = MediaOperationUiState.AwaitingAndroid(
+                    step.type,
+                    step.batchNumber,
+                    step.batchCount,
+                    step.itemCount,
+                )
+                mutableAndroidConsentRequests.emit(step.pendingIntent)
+            }
+            is OperationExecutionStep.Finished -> {
+                mutableOperationState.value = MediaOperationUiState.Completed(step.result)
+                val status = permissionManager.currentStatus()
+                if (status.hasAnyAccess) synchronizeKeepingContent(status)
+            }
+            is OperationExecutionStep.Rejected -> mutableOperationState.value = MediaOperationUiState.Rejected(step.failures)
+        }
+    }
+
+    private suspend fun requestRestoreSubjects(result: BatchOperationResult) {
+        mutableOperationState.value = MediaOperationUiState.Validating(MediaOperationType.RESTORE_FROM_TRASH, result.successCount)
+        val request = MediaOperationRequest(
+            MediaOperationType.RESTORE_FROM_TRASH,
+            result.items.filter { it.succeeded }.mapNotNull(OperationItemResult::resultingSubject),
+        )
+        when (val validation = operationCoordinator.validate(request)) {
+            is OperationValidationResult.Valid -> executeValidatedOperation(validation.operation)
+            is OperationValidationResult.Invalid -> mutableOperationState.value = MediaOperationUiState.Rejected(validation.failures)
+        }
+    }
 }

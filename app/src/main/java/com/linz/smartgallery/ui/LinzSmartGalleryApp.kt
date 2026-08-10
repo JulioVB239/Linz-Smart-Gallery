@@ -1,9 +1,8 @@
 package com.linz.smartgallery.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -38,18 +38,23 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -62,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -75,6 +81,7 @@ import com.linz.smartgallery.domain.model.MediaItem
 import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
 import com.linz.smartgallery.domain.model.MediaType
 import com.linz.smartgallery.domain.presentation.AlbumSummary
+import com.linz.smartgallery.domain.presentation.AlbumSortMode
 import com.linz.smartgallery.domain.presentation.GalleryDestination
 import com.linz.smartgallery.domain.presentation.GalleryPresentation
 import com.linz.smartgallery.domain.presentation.GalleryScope
@@ -86,17 +93,26 @@ import com.linz.smartgallery.domain.util.formatDuration
 import com.linz.smartgallery.media.permission.MediaAccessLevel
 import com.linz.smartgallery.media.permission.MediaPermissionStatus
 import com.linz.smartgallery.media.thumbnail.ThumbnailLoader
+import com.linz.smartgallery.operations.MediaOperationType
 import com.linz.smartgallery.ui.gallery.GalleryBenchmarkTracker
+import com.linz.smartgallery.ui.gallery.dragMediaSelection
+import com.linz.smartgallery.ui.gallery.pinchGridDensity
 import com.linz.smartgallery.ui.library.MediaLibraryUiState
 import com.linz.smartgallery.ui.library.MediaLibraryViewModel
 import com.linz.smartgallery.ui.viewer.MediaViewer
+import com.linz.smartgallery.ui.operations.DestinationDialog
+import com.linz.smartgallery.ui.operations.MediaOperationUiState
+import com.linz.smartgallery.ui.operations.OperationConfirmationDialog
+import com.linz.smartgallery.ui.operations.OperationProgressDialog
+import com.linz.smartgallery.ui.operations.OperationRejectedDialog
+import com.linz.smartgallery.ui.operations.RenameDialog
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
-private enum class Picker { GROUPING, SORTING, MEDIA, PERIOD }
+private enum class Picker { GROUPING, SORTING, MEDIA, PERIOD, ALBUM_SORT, MEDIA_DENSITY, ALBUM_DENSITY }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,6 +125,7 @@ fun LinzSmartGalleryApp(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val operationState by viewModel.operationState.collectAsStateWithLifecycle()
     val allGridState = rememberLazyGridState()
     val albumGridState = rememberLazyGridState()
     val albumsGridState = rememberLazyGridState()
@@ -121,10 +138,24 @@ fun LinzSmartGalleryApp(
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     var searchText by rememberSaveable { mutableStateOf("") }
     var detailsVisible by remember { mutableStateOf(false) }
+    var pendingOperation by remember { mutableStateOf<MediaOperationType?>(null) }
+    var pendingOperationItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val snackbarHostState = remember { SnackbarHostState() }
     val success = uiState as? MediaLibraryUiState.Success
     val scope = success?.query?.scope
     val inAlbum = scope is GalleryScope.Album
     val visibleItems = success?.organization?.orderedItems.orEmpty()
+    val destinationPaths = remember(success?.albums) {
+        success?.albums.orEmpty().mapNotNull(AlbumSummary::relativePath).distinct().sorted()
+    }
+
+    fun requestOperation(type: MediaOperationType, items: List<MediaItem>) {
+        pendingOperationItems = items
+        when (type) {
+            MediaOperationType.RENAME, MediaOperationType.MOVE, MediaOperationType.COPY -> pendingOperation = type
+            else -> viewModel.requestOperation(type, items)
+        }
+    }
 
     LaunchedEffect(searchText) {
         delay(300)
@@ -136,6 +167,20 @@ fun LinzSmartGalleryApp(
     LaunchedEffect(success?.groupingMode, success?.sortingMode, success?.query) {
         if (success != null) (if (inAlbum) albumGridState else allGridState).scrollToItem(0)
     }
+    LaunchedEffect(operationState) {
+        val completed = operationState as? MediaOperationUiState.Completed ?: return@LaunchedEffect
+        if (completed.result.successCount > 0) selectedKeys = emptySet()
+        val message = when {
+            completed.result.failureCount == 0 -> "${completed.result.successCount} concluídos"
+            else -> "${completed.result.successCount} concluídos · ${completed.result.failureCount} falharam"
+        }
+        val snackbar = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = if (completed.result.type == MediaOperationType.TRASH && completed.result.successCount > 0) "Desfazer" else null,
+        )
+        if (snackbar == SnackbarResult.ActionPerformed) viewModel.undoTrash(completed.result)
+        else viewModel.acknowledgeOperationResult()
+    }
     BackHandler(enabled = inAlbum) {
         selectedKeys = emptySet()
         searchText = ""
@@ -143,11 +188,31 @@ fun LinzSmartGalleryApp(
     }
 
     if (success != null && viewerIndex in visibleItems.indices) {
-        MediaViewer(
-            items = visibleItems,
-            initialIndex = viewerIndex,
-            requestedAtNanos = viewerRequestedAt,
-            onClose = { viewerIndex = -1 },
+        Box(Modifier.fillMaxSize()) {
+            MediaViewer(
+                items = visibleItems,
+                initialIndex = viewerIndex,
+                requestedAtNanos = viewerRequestedAt,
+                onClose = { viewerIndex = -1 },
+                onOperation = { type, item -> requestOperation(type, listOf(item)) },
+            )
+            SnackbarHost(
+                snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding(),
+            )
+        }
+        OperationOverlays(
+            state = operationState,
+            pendingOperation = pendingOperation,
+            pendingItems = pendingOperationItems,
+            destinationPaths = destinationPaths,
+            onConfirm = viewModel::confirmOperation,
+            onCancelConfirmation = viewModel::cancelOperationConfirmation,
+            onAcknowledge = viewModel::acknowledgeOperationResult,
+            onDismissPending = { pendingOperation = null },
+            onRequest = viewModel::requestOperation,
         )
         return
     }
@@ -159,6 +224,7 @@ fun LinzSmartGalleryApp(
 
     Scaffold(
         modifier = modifier,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (success != null) {
                 Column {
@@ -171,10 +237,13 @@ fun LinzSmartGalleryApp(
                         },
                         showBack = inAlbum,
                         selectionActive = selectedKeys.isNotEmpty(),
+                        selectedCount = selectedKeys.size,
+                        albumsMode = destination == GalleryDestination.ALBUMS && !inAlbum,
                         onBack = { selectedKeys = emptySet(); searchText = ""; viewModel.showAllMedia() },
                         onDetails = { detailsVisible = true },
                         onSelectAll = { selectedKeys = visibleItems.mapTo(LinkedHashSet(), ::mediaKey) },
                         onClearSelection = { selectedKeys = emptySet() },
+                        onOperation = { requestOperation(it, selectedItems) },
                         onPick = { picker = it },
                         onSearch = { searchVisible = !searchVisible },
                         onRefresh = viewModel::refreshLibrary,
@@ -216,6 +285,8 @@ fun LinzSmartGalleryApp(
                 thumbnailLoader = thumbnailLoader,
                 gridState = albumsGridState,
                 requestedAtNanos = albumsRequestedAt,
+                columns = success.albumGridColumns,
+                onColumnsChange = viewModel::setAlbumGridColumns,
                 onOpen = { album -> viewModel.openAlbum(album.key, album.name) },
                 modifier = Modifier.padding(padding),
             )
@@ -233,11 +304,16 @@ fun LinzSmartGalleryApp(
                     val key = mediaKey(item)
                     selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
                 },
+                onSetSelection = { item, shouldSelect ->
+                    val key = mediaKey(item)
+                    selectedKeys = if (shouldSelect) selectedKeys + key else selectedKeys - key
+                },
                 onSelectGroup = { group -> selectedKeys = selectedKeys + group.items.map(::mediaKey) },
                 onOpenMedia = { item ->
                     viewerRequestedAt = System.nanoTime()
                     viewerIndex = visibleItems.indexOfFirst { mediaKey(it) == mediaKey(item) }
                 },
+                onMediaColumnsChange = viewModel::setMediaGridColumns,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -255,6 +331,9 @@ fun LinzSmartGalleryApp(
                     Picker.SORTING -> viewModel.setSortingMode(SortingMode.valueOf(value))
                     Picker.MEDIA -> viewModel.setMediaFilter(MediaFilter.valueOf(value))
                     Picker.PERIOD -> viewModel.setPeriodFilter(PeriodFilter.valueOf(value))
+                    Picker.ALBUM_SORT -> viewModel.setAlbumSortMode(AlbumSortMode.valueOf(value))
+                    Picker.MEDIA_DENSITY -> viewModel.setMediaGridColumns(value.toInt())
+                    Picker.ALBUM_DENSITY -> viewModel.setAlbumGridColumns(value.toInt())
                 }
                 picker = null
             },
@@ -262,6 +341,62 @@ fun LinzSmartGalleryApp(
     }
     if (detailsVisible) {
         SelectionDetailsDialog(selectionDetails, onDismiss = { detailsVisible = false })
+    }
+    OperationOverlays(
+        state = operationState,
+        pendingOperation = pendingOperation,
+        pendingItems = pendingOperationItems,
+        destinationPaths = destinationPaths,
+        onConfirm = viewModel::confirmOperation,
+        onCancelConfirmation = viewModel::cancelOperationConfirmation,
+        onAcknowledge = viewModel::acknowledgeOperationResult,
+        onDismissPending = { pendingOperation = null },
+        onRequest = viewModel::requestOperation,
+    )
+}
+
+@Composable
+private fun OperationOverlays(
+    state: MediaOperationUiState,
+    pendingOperation: MediaOperationType?,
+    pendingItems: List<MediaItem>,
+    destinationPaths: List<String>,
+    onConfirm: (Boolean) -> Unit,
+    onCancelConfirmation: () -> Unit,
+    onAcknowledge: () -> Unit,
+    onDismissPending: () -> Unit,
+    onRequest: (MediaOperationType, List<MediaItem>, String?, String?) -> Unit,
+) {
+    when (state) {
+        is MediaOperationUiState.Confirming -> OperationConfirmationDialog(
+            state.operation,
+            state.maySuppressForSession,
+            onConfirm = onConfirm,
+            onDismiss = onCancelConfirmation,
+        )
+        is MediaOperationUiState.Running -> OperationProgressDialog(state)
+        is MediaOperationUiState.Rejected -> OperationRejectedDialog(state, onAcknowledge)
+        else -> Unit
+    }
+    when (pendingOperation) {
+        MediaOperationType.RENAME -> RenameDialog(
+            pendingItems.singleOrNull()?.displayName,
+            onDismiss = onDismissPending,
+            onConfirm = { name ->
+                onRequest(MediaOperationType.RENAME, pendingItems, null, name)
+                onDismissPending()
+            },
+        )
+        MediaOperationType.MOVE, MediaOperationType.COPY -> DestinationDialog(
+            title = if (pendingOperation == MediaOperationType.MOVE) "Mover para:" else "Copiar para:",
+            paths = destinationPaths,
+            onDismiss = onDismissPending,
+            onSelect = { path ->
+                onRequest(pendingOperation, pendingItems, path, null)
+                onDismissPending()
+            },
+        )
+        else -> Unit
     }
 }
 
@@ -271,10 +406,13 @@ private fun GalleryTopBar(
     title: String,
     showBack: Boolean,
     selectionActive: Boolean,
+    selectedCount: Int,
+    albumsMode: Boolean,
     onBack: () -> Unit,
     onDetails: () -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
+    onOperation: (MediaOperationType) -> Unit,
     onPick: (Picker) -> Unit,
     onSearch: () -> Unit,
     onRefresh: () -> Unit,
@@ -284,17 +422,26 @@ private fun GalleryTopBar(
         title = { Text(title, maxLines = 1) },
         navigationIcon = { if (showBack) TextButton(onClick = onBack) { Text("←") } },
         actions = {
-            if (selectionActive) {
-                TextButton(onClick = onDetails) { Text("Detalhes") }
-                TextButton(onClick = onSelectAll) { Text("Tudo") }
-                TextButton(onClick = onClearSelection) { Text("Limpar") }
-            } else {
-                TextButton(onClick = { expanded = true }) { Text("⋮", style = MaterialTheme.typography.headlineSmall) }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            TextButton(onClick = { expanded = true }) { Text("⋮", style = MaterialTheme.typography.headlineSmall) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                if (selectionActive) {
+                    DropdownMenuItem(text = { Text("Detalhes") }, onClick = { expanded = false; onDetails() })
+                    if (selectedCount == 1) DropdownMenuItem(text = { Text("Renomear") }, onClick = { expanded = false; onOperation(MediaOperationType.RENAME) })
+                    operationMenuEntries.forEach { (type, label) ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { expanded = false; onOperation(type) })
+                    }
+                    DropdownMenuItem(text = { Text("Selecionar tudo") }, onClick = { expanded = false; onSelectAll() })
+                    DropdownMenuItem(text = { Text("Limpar seleção") }, onClick = { expanded = false; onClearSelection() })
+                } else if (albumsMode) {
+                    DropdownMenuItem(text = { Text("Ordenar álbuns") }, onClick = { expanded = false; onPick(Picker.ALBUM_SORT) })
+                    DropdownMenuItem(text = { Text("Alterar visualização") }, onClick = { expanded = false; onPick(Picker.ALBUM_DENSITY) })
+                    DropdownMenuItem(text = { Text("Atualizar biblioteca") }, onClick = { expanded = false; onRefresh() })
+                } else {
                     DropdownMenuItem(text = { Text("Agrupar por") }, onClick = { expanded = false; onPick(Picker.GROUPING) })
                     DropdownMenuItem(text = { Text("Ordenar por") }, onClick = { expanded = false; onPick(Picker.SORTING) })
                     DropdownMenuItem(text = { Text("Filtrar por tipo") }, onClick = { expanded = false; onPick(Picker.MEDIA) })
                     DropdownMenuItem(text = { Text("Filtrar por período") }, onClick = { expanded = false; onPick(Picker.PERIOD) })
+                    DropdownMenuItem(text = { Text("Alterar visualização") }, onClick = { expanded = false; onPick(Picker.MEDIA_DENSITY) })
                     DropdownMenuItem(text = { Text("Buscar") }, onClick = { expanded = false; onSearch() })
                     DropdownMenuItem(text = { Text("Atualizar biblioteca") }, onClick = { expanded = false; onRefresh() })
                 }
@@ -314,8 +461,10 @@ private fun MediaLibraryContent(
     gridState: LazyGridState,
     selectedKeys: Set<String>,
     onToggleSelection: (MediaItem) -> Unit,
+    onSetSelection: (MediaItem, Boolean) -> Unit,
     onSelectGroup: (MediaGroup) -> Unit,
     onOpenMedia: (MediaItem) -> Unit,
+    onMediaColumnsChange: (Int) -> Unit,
     modifier: Modifier,
 ) {
     when (uiState) {
@@ -326,8 +475,10 @@ private fun MediaLibraryContent(
             gridState = gridState,
             selectedKeys = selectedKeys,
             onToggleSelection = onToggleSelection,
+            onSetSelection = onSetSelection,
             onSelectGroup = onSelectGroup,
             onOpenMedia = onOpenMedia,
+            onColumnsChange = onMediaColumnsChange,
             modifier = modifier,
         )
         is MediaLibraryUiState.Empty -> StateColumn(modifier) { Text("Biblioteca vazia"); Button(onClick = onRefresh) { Text("Atualizar") } }
@@ -346,11 +497,18 @@ private fun GalleryGrid(
     gridState: LazyGridState,
     selectedKeys: Set<String>,
     onToggleSelection: (MediaItem) -> Unit,
+    onSetSelection: (MediaItem, Boolean) -> Unit,
     onSelectGroup: (MediaGroup) -> Unit,
     onOpenMedia: (MediaItem) -> Unit,
+    onColumnsChange: (Int) -> Unit,
     modifier: Modifier,
 ) {
     val organization = state.organization
+    val mediaByKey = remember(organization.orderedItems) { organization.orderedItems.associateBy(::mediaKey) }
+    val selectedState = rememberUpdatedState(selectedKeys)
+    val columnsState = rememberUpdatedState(state.mediaGridColumns)
+    val haptic = LocalHapticFeedback.current
+    var densityAnchor by remember { mutableStateOf<Triple<Int, Int, Long>?>(null) }
     var fastScrolling by remember { mutableStateOf(false) }
     LaunchedEffect(organization.orderedItems) { benchmarkTracker.onFirstData(organization.orderedItems.size) }
     LaunchedEffect(gridState, organization.orderedItems) {
@@ -361,11 +519,24 @@ private fun GalleryGrid(
         delay(5_000L)
         benchmarkTracker.onInitialViewportTimeout()
     }
+    LaunchedEffect(state.mediaGridColumns) {
+        densityAnchor?.let { (index, offset, startedAt) ->
+            gridState.scrollToItem(index.coerceAtMost(gridState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1), offset)
+            android.util.Log.i("GalleryGestures", "Media regrid completed: columns=${state.mediaGridColumns}, elapsed=${elapsedMillis(startedAt)} ms")
+            densityAnchor = null
+        }
+    }
     Box(modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(104.dp),
+            columns = GridCells.Fixed(state.mediaGridColumns),
             state = gridState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .pinchGridDensity(2, 6, currentColumns = { columnsState.value }) { columns ->
+                    densityAnchor = Triple(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, System.nanoTime())
+                    onColumnsChange(columns)
+                }
+                .dragMediaSelection(gridState, mediaByKey, selectedState, haptic, onSetSelection),
             contentPadding = PaddingValues(4.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -389,7 +560,6 @@ private fun GalleryGrid(
                         onLoaded = { benchmarkTracker.onThumbnailLoaded(mediaKey(media)) },
                         onFailed = { benchmarkTracker.onThumbnailFailed(mediaKey(media)) },
                         onClick = { if (selectedKeys.isEmpty()) onOpenMedia(media) else onToggleSelection(media) },
-                        onLongClick = { onToggleSelection(media) },
                     )
                 }
             }
@@ -420,18 +590,32 @@ private fun AlbumGrid(
     thumbnailLoader: ThumbnailLoader,
     gridState: LazyGridState,
     requestedAtNanos: Long,
+    columns: Int,
+    onColumnsChange: (Int) -> Unit,
     onOpen: (AlbumSummary) -> Unit,
     modifier: Modifier,
 ) {
     if (albums.isEmpty()) return StateColumn(modifier) { Text("Nenhum álbum encontrado.") }
     var firstCoverLogged by remember(albums) { mutableStateOf(false) }
+    val columnsState = rememberUpdatedState(columns)
+    var densityAnchor by remember { mutableStateOf<Triple<Int, Int, Long>?>(null) }
+    LaunchedEffect(columns) {
+        densityAnchor?.let { (index, offset, startedAt) ->
+            gridState.scrollToItem(index.coerceAtMost(gridState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1), offset)
+            android.util.Log.i("GalleryGestures", "Album regrid completed: columns=$columns, elapsed=${elapsedMillis(startedAt)} ms")
+            densityAnchor = null
+        }
+    }
     LaunchedEffect(albums, requestedAtNanos) {
         if (requestedAtNanos > 0L) android.util.Log.i("AlbumBenchmark", "Album cards available: ${elapsedMillis(requestedAtNanos)} ms, ${albums.size} albums")
     }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(156.dp),
+        columns = GridCells.Fixed(columns),
         state = gridState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().pinchGridDensity(2, 4, currentColumns = { columnsState.value }) { next ->
+            densityAnchor = Triple(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, System.nanoTime())
+            onColumnsChange(next)
+        },
         contentPadding = PaddingValues(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -481,7 +665,6 @@ private fun GroupHeader(group: MediaGroup, selectedKeys: Set<String>, onSelect: 
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaCell(
     item: MediaItem,
@@ -492,12 +675,11 @@ private fun MediaCell(
     onLoaded: () -> Unit,
     onFailed: () -> Unit,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
 ) {
     var size by remember { mutableIntStateOf(0) }
     val duration = remember(item.durationMs) { item.durationMs?.takeIf { it > 0 }?.let(::formatDuration) }
     Box(
-        Modifier.aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        Modifier.aspectRatio(1f).clickable(onClick = onClick)
             .onSizeChanged { size = minOf(it.width, it.height) }.clip(MaterialTheme.shapes.extraSmall),
     ) {
         if (size > 0 && allowThumbnail) thumbnailLoader.Thumbnail(item, size, item.displayName, onLoaded, onFailed, Modifier.fillMaxSize())
@@ -536,7 +718,15 @@ private fun FastScroller(
         lastSeekNanos = now
         targetIndex = (dragProgress * (totalLazyItems - 1)).toInt()
     }
-    val position = if (dragging) dragProgress else (gridState.firstVisibleItemIndex.toFloat() / totalLazyItems.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val position by remember(totalLazyItems) {
+        derivedStateOf {
+            if (dragging) {
+                dragProgress
+            } else {
+                (gridState.firstVisibleItemIndex.toFloat() / totalLazyItems.coerceAtLeast(1)).coerceIn(0f, 1f)
+            }
+        }
+    }
     val mediaIndex = (position * organization.orderedItems.lastIndex.coerceAtLeast(0)).toInt()
     Box(Modifier.fillMaxSize()) {
         if (dragging) {
@@ -605,18 +795,42 @@ private fun ChoiceDialog(title: String, choices: List<Pair<String, String>>, sel
     )
 }
 
-private fun pickerTitle(picker: Picker) = when (picker) { Picker.GROUPING -> "Agrupar por"; Picker.SORTING -> "Ordenar por"; Picker.MEDIA -> "Filtrar por tipo"; Picker.PERIOD -> "Filtrar por período" }
+private fun pickerTitle(picker: Picker) = when (picker) {
+    Picker.GROUPING -> "Agrupar por"
+    Picker.SORTING -> "Ordenar por"
+    Picker.MEDIA -> "Filtrar por tipo"
+    Picker.PERIOD -> "Filtrar por período"
+    Picker.ALBUM_SORT -> "Ordenar álbuns"
+    Picker.MEDIA_DENSITY -> "Colunas de mídia"
+    Picker.ALBUM_DENSITY -> "Colunas de álbuns"
+}
 private fun pickerChoices(picker: Picker): List<Pair<String, String>> = when (picker) {
     Picker.GROUPING -> GroupingMode.entries.map { it.name to groupingLabel(it) }
     Picker.SORTING -> SortingMode.entries.map { it.name to sortingLabel(it) }
     Picker.MEDIA -> MediaFilter.entries.map { it.name to mediaFilterLabel(it) }
     Picker.PERIOD -> PeriodFilter.entries.map { it.name to periodLabel(it) }
+    Picker.ALBUM_SORT -> AlbumSortMode.entries.map { it.name to albumSortLabel(it) }
+    Picker.MEDIA_DENSITY -> (2..6).map { it.toString() to "$it colunas" }
+    Picker.ALBUM_DENSITY -> (2..4).map { it.toString() to "$it colunas" }
 }
 private fun pickerSelected(picker: Picker, state: MediaLibraryUiState.Success?): String? = when (picker) {
     Picker.GROUPING -> state?.groupingMode?.name
     Picker.SORTING -> state?.sortingMode?.name
     Picker.MEDIA -> state?.query?.mediaFilter?.name
     Picker.PERIOD -> state?.query?.periodFilter?.name
+    Picker.ALBUM_SORT -> state?.albumSortMode?.name
+    Picker.MEDIA_DENSITY -> state?.mediaGridColumns?.toString()
+    Picker.ALBUM_DENSITY -> state?.albumGridColumns?.toString()
+}
+private fun albumSortLabel(mode: AlbumSortMode) = when (mode) {
+    AlbumSortMode.NAME_ASC -> "Nome A–Z"
+    AlbumSortMode.NAME_DESC -> "Nome Z–A"
+    AlbumSortMode.SIZE_DESC -> "Maior tamanho"
+    AlbumSortMode.SIZE_ASC -> "Menor tamanho"
+    AlbumSortMode.ITEM_COUNT_DESC -> "Mais itens"
+    AlbumSortMode.ITEM_COUNT_ASC -> "Menos itens"
+    AlbumSortMode.RECENT_DESC -> "Mais recente"
+    AlbumSortMode.RECENT_ASC -> "Mais antigo"
 }
 private fun groupingLabel(mode: GroupingMode) = when (mode) { GroupingMode.NONE -> "Sem agrupamento"; GroupingMode.YEAR -> "Ano"; GroupingMode.MONTH -> "Mês"; GroupingMode.DAY -> "Dia"; GroupingMode.FOLDER -> "Pasta/álbum" }
 private fun sortingLabel(mode: SortingMode) = when (mode) { SortingMode.NEWEST -> "Mais recentes"; SortingMode.OLDEST -> "Mais antigos"; SortingMode.LARGEST -> "Maiores"; SortingMode.SMALLEST -> "Menores"; SortingMode.NAME_ASC -> "Nome A–Z"; SortingMode.NAME_DESC -> "Nome Z–A" }
@@ -647,3 +861,9 @@ private fun elapsedMillis(startedAt: Long): Long = (System.nanoTime() - startedA
 private fun formatCount(count: Long): String = NumberFormat.getIntegerInstance().format(count)
 private fun plural(count: Int, singular: String, plural: String): String = if (count == 1) singular else plural
 private fun mediaKey(item: MediaItem): String = "media:${item.mediaType}:${item.id}"
+private val operationMenuEntries = listOf(
+    MediaOperationType.MOVE to "Mover",
+    MediaOperationType.COPY to "Copiar",
+    MediaOperationType.TRASH to "Lixeira",
+    MediaOperationType.DELETE_PERMANENTLY to "Excluir permanentemente",
+)

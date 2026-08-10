@@ -9,13 +9,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.linz.smartgallery.media.permission.MediaPermissionManager
 import com.linz.smartgallery.data.preferences.GalleryPreferencesStore
 import com.linz.smartgallery.ui.LinzSmartGalleryApp
 import com.linz.smartgallery.ui.gallery.GalleryBenchmarkTracker
 import com.linz.smartgallery.ui.library.MediaLibraryViewModel
 import com.linz.smartgallery.ui.theme.LinzSmartGalleryTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val thumbnailBackend by lazy {
@@ -36,6 +41,8 @@ class MainActivity : ComponentActivity() {
             permissionManager = permissionManager,
             repository = (application as LinzApplication).mediaRepository,
             preferencesStore = GalleryPreferencesStore(applicationContext),
+            operationCoordinator = (application as LinzApplication).mediaOperationCoordinator,
+            sessionSafetyManager = (application as LinzApplication).sessionSafetyManager,
         )
     }
 
@@ -45,10 +52,23 @@ class MainActivity : ComponentActivity() {
         mediaLibraryViewModel.onPermissionRequestCompleted(this)
     }
 
+    private val mediaConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        mediaLibraryViewModel.onAndroidConsentResult(result.resultCode == RESULT_OK)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.i(TAG, "Thumbnail backend: $thumbnailBackend")
         enableEdgeToEdge()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                mediaLibraryViewModel.androidConsentRequests.collect { pendingIntent ->
+                    mediaConsentLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                }
+            }
+        }
         setContent {
             LinzSmartGalleryTheme {
                 LinzSmartGalleryApp(

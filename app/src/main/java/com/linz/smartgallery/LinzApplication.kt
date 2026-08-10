@@ -10,6 +10,10 @@ import com.linz.smartgallery.data.sync.MediaSyncStateStore
 import com.linz.smartgallery.media.thumbnail.CoilThumbnailLoader
 import com.linz.smartgallery.media.thumbnail.MediaStoreThumbnailLoader
 import com.linz.smartgallery.media.thumbnail.ThumbnailLoader
+import com.linz.smartgallery.operations.MediaOperationCoordinator
+import com.linz.smartgallery.operations.MediaStoreOperationDataSource
+import com.linz.smartgallery.safety.OperationValidator
+import com.linz.smartgallery.safety.SessionSafetyManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +45,14 @@ class LinzApplication : Application() {
             localDataSource = LocalMediaDataSource(mediaDatabase),
             syncStateStore = MediaSyncStateStore(this),
             processScope = processScope,
+        )
+    }
+    val sessionSafetyManager by lazy { SessionSafetyManager() }
+    val mediaOperationCoordinator: MediaOperationCoordinator by lazy {
+        val operationDataSource = MediaStoreOperationDataSource(this)
+        MediaOperationCoordinator(
+            validator = OperationValidator(operationDataSource),
+            dataSource = operationDataSource,
         )
     }
 

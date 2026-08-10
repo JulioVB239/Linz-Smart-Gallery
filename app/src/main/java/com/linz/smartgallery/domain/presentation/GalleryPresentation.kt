@@ -16,6 +16,16 @@ import java.util.Locale
 enum class GalleryDestination { ALL, ALBUMS }
 enum class MediaFilter { ALL, IMAGES, VIDEOS, GIFS }
 enum class PeriodFilter { ANY, TODAY, LAST_7_DAYS, LAST_30_DAYS, THIS_YEAR }
+enum class AlbumSortMode {
+    NAME_ASC,
+    NAME_DESC,
+    SIZE_DESC,
+    SIZE_ASC,
+    ITEM_COUNT_DESC,
+    ITEM_COUNT_ASC,
+    RECENT_DESC,
+    RECENT_ASC,
+}
 
 sealed interface GalleryScope {
     data object AllMedia : GalleryScope
@@ -34,6 +44,7 @@ data class GalleryQuery(
 data class AlbumSummary(
     val key: String,
     val name: String,
+    val relativePath: String?,
     val itemCount: Int,
     val totalSizeBytes: Long,
     val unknownSizeCount: Int,
@@ -73,20 +84,27 @@ object GalleryPresentation {
         }
     }
 
-    fun albums(items: List<MediaItem>): List<AlbumSummary> =
+    fun albums(
+        items: List<MediaItem>,
+        sortMode: AlbumSortMode = AlbumSortMode.RECENT_DESC,
+    ): List<AlbumSummary> =
         items.groupBy(::albumKey).mapNotNull { (key, albumItems) ->
             val cover = albumItems.maxWithOrNull(compareBy<MediaItem> { effectiveDate(it) }.thenBy { it.id })
                 ?: return@mapNotNull null
             AlbumSummary(
                 key = key,
                 name = albumName(cover),
+                relativePath = cover.relativePath,
                 itemCount = albumItems.size,
                 totalSizeBytes = albumItems.sumOf { it.sizeBytes ?: 0L },
                 unknownSizeCount = albumItems.count { it.sizeBytes == null },
                 latestDateMillis = effectiveDate(cover).takeIf { it != Long.MIN_VALUE },
                 cover = cover,
             )
-        }.sortedWith(compareByDescending<AlbumSummary> { it.latestDateMillis ?: Long.MIN_VALUE }.thenBy { it.name.lowercase(Locale.ROOT) })
+        }.sortedWith(albumComparator(sortMode))
+
+    fun sortAlbums(albums: List<AlbumSummary>, sortMode: AlbumSortMode): List<AlbumSummary> =
+        albums.sortedWith(albumComparator(sortMode))
 
     fun selectionDetails(items: Iterable<MediaItem>): SelectionDetails {
         val selected = items.toList()
@@ -172,4 +190,19 @@ object GalleryPresentation {
         item.dateAddedMillis,
         item.dateModifiedMillis,
     )
+
+    private fun albumComparator(mode: AlbumSortMode): Comparator<AlbumSummary> {
+        val name = compareBy<AlbumSummary> { it.name.lowercase(Locale.ROOT) }.thenBy { it.key }
+        return when (mode) {
+            AlbumSortMode.NAME_ASC -> name
+            AlbumSortMode.NAME_DESC -> name.reversed()
+            AlbumSortMode.SIZE_DESC -> compareByDescending<AlbumSummary> { it.totalSizeBytes }.then(name)
+            AlbumSortMode.SIZE_ASC -> compareBy<AlbumSummary> { it.totalSizeBytes }.then(name)
+            AlbumSortMode.ITEM_COUNT_DESC -> compareByDescending<AlbumSummary> { it.itemCount }.then(name)
+            AlbumSortMode.ITEM_COUNT_ASC -> compareBy<AlbumSummary> { it.itemCount }.then(name)
+            // Recency is the effective date of the newest media in each album.
+            AlbumSortMode.RECENT_DESC -> compareByDescending<AlbumSummary> { it.latestDateMillis ?: Long.MIN_VALUE }.then(name)
+            AlbumSortMode.RECENT_ASC -> compareBy<AlbumSummary> { it.latestDateMillis ?: Long.MIN_VALUE }.then(name)
+        }
+    }
 }

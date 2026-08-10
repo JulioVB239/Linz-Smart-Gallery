@@ -58,6 +58,22 @@ class GalleryPresentationTest {
         assertEquals("S", GalleryPresentation.fastScrollLabel(media, GroupingMode.NONE, SortingMode.NAME_ASC, Locale.US, ZoneOffset.UTC))
     }
 
+    @Test fun albumSortingIsIndependentAndUsesNewestMediaForRecency() {
+        val items = listOf(
+            item(1, "a1.jpg", size = 1_000, date = now - 2_000, bucket = "alpha"),
+            item(2, "a2.jpg", size = 2_000, date = now, bucket = "alpha"),
+            item(3, "b.jpg", size = 9_000, date = now - 1_000, bucket = "beta"),
+        )
+        assertEquals(listOf("alpha", "beta"), GalleryPresentation.albums(items, AlbumSortMode.NAME_ASC).map { it.key })
+        assertEquals(listOf("beta", "alpha"), GalleryPresentation.albums(items, AlbumSortMode.NAME_DESC).map { it.key })
+        assertEquals(listOf("beta", "alpha"), GalleryPresentation.albums(items, AlbumSortMode.SIZE_DESC).map { it.key })
+        assertEquals(listOf("alpha", "beta"), GalleryPresentation.albums(items, AlbumSortMode.SIZE_ASC).map { it.key })
+        assertEquals(listOf("alpha", "beta"), GalleryPresentation.albums(items, AlbumSortMode.ITEM_COUNT_DESC).map { it.key })
+        assertEquals(listOf("beta", "alpha"), GalleryPresentation.albums(items, AlbumSortMode.ITEM_COUNT_ASC).map { it.key })
+        assertEquals(listOf("alpha", "beta"), GalleryPresentation.albums(items, AlbumSortMode.RECENT_DESC).map { it.key })
+        assertEquals(listOf("beta", "alpha"), GalleryPresentation.albums(items, AlbumSortMode.RECENT_ASC).map { it.key })
+    }
+
     private fun item(
         id: Long,
         name: String,

@@ -51,6 +51,7 @@ import com.linz.smartgallery.domain.model.MediaItem
 import com.linz.smartgallery.domain.model.MediaType
 import com.linz.smartgallery.domain.util.formatBytes
 import com.linz.smartgallery.domain.util.formatDuration
+import com.linz.smartgallery.operations.MediaOperationType
 import java.text.DateFormat
 import java.util.Date
 
@@ -61,6 +62,7 @@ fun MediaViewer(
     initialIndex: Int,
     requestedAtNanos: Long,
     onClose: () -> Unit,
+    onOperation: (MediaOperationType, MediaItem) -> Unit,
 ) {
     BackHandler(onBack = onClose)
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(items.indices)) { items.size }
@@ -95,6 +97,21 @@ fun MediaViewer(
                         text = { Text("Detalhes") },
                         onClick = { menuExpanded = false; detailsVisible = !detailsVisible },
                     )
+                    listOf(
+                        MediaOperationType.RENAME to "Renomear",
+                        MediaOperationType.MOVE to "Mover",
+                        MediaOperationType.COPY to "Copiar",
+                        MediaOperationType.TRASH to "Lixeira",
+                        MediaOperationType.DELETE_PERMANENTLY to "Excluir permanentemente",
+                    ).forEach { (type, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                menuExpanded = false
+                                onOperation(type, items[pagerState.currentPage])
+                            },
+                        )
+                    }
                 }
             },
         )
