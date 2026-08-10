@@ -35,7 +35,9 @@ class LocalMediaDataSource(private val database: MediaDatabase) {
             mediaType = MediaType.valueOf(row.mediaType),
             sizeBytes = row.sizeBytes,
             dateAddedMillis = null,
-            dateModifiedMillis = null,
+            // Required by the operation safety snapshot so stale media is rejected
+            // without forcing the gallery to load the full Room entity.
+            dateModifiedMillis = row.dateModifiedMillis,
             // Preserve the normalized sort key in the lightweight grid projection.
             dateTakenMillis = row.effectiveDateMillis,
             width = row.width,
