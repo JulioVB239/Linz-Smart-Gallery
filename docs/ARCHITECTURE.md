@@ -591,3 +591,47 @@ O backend principal passa a ser `MediaStoreThumbnailLoader`, baseado em `Content
 No Moto G 5G Plus/API 30, com 34.034 mídias, o backend direto reduziu jank de 5,62% para 1,89%, p95 de 18 ms para 11 ms e p99 de 48 ms para 24 ms. A primeira viewport fria foi de 3.029 ms no Coil e 1.435 ms no backend direto. Após scroll equivalente, a memória ficou próxima: 202.479 KB PSS/104.956 KB Graphics no Coil e 209.395 KB PSS/103.108 KB Graphics no backend direto.
 
 O backend direto usa duas threads, `CancellationSignal`, LRU privado de aproximadamente 3,1% da heap e thumbnails solicitadas a 75% da dimensão física da célula, com mínimo de 128 px. Vídeos e imagens seguramente opacas são compactados para `RGB_565`; PNG/WebP preservam configuração com alpha. Falha ou cancelamento de uma célula não remove nem altera a mídia. O cache do sistema MediaStore não foi limpo durante os ensaios por não pertencer ao LINZ.
+
+---
+
+# 24. Pipeline de operações de mídia
+
+As operações seguem uma única linha arquitetural:
+
+```text
+Compose / MediaViewer
+        ↓ pedido declarativo
+MediaLibraryViewModel
+        ↓
+MediaOperationCoordinator
+        ↓
+OperationValidator ──→ MediaStoreOperationDataSource (revalidação)
+        ↓ confirmação LINZ
+ActivityResult / PendingIntent oficial do Android
+        ↓
+execução e verificação fora da main thread
+        ↓
+MediaRepository sync → Room → UI
+```
+
+`MediaStoreOperationDataSource` é a única camada que cria consentimentos oficiais ou escreve na biblioteca. O coordenador implementa single operation state, chunking, cancelamento e resultados parciais. A UI não conhece `ContentResolver`. O Room não é autoridade operacional.
+
+Renomear/mover alteram somente metadados autorizados e verificam o resultado. Copiar usa publicação em duas fases com `IS_PENDING`; trash/restore/delete são verificados por nova consulta ao MediaStore. Consentimentos de API 30 são serializados em lotes de 100, e cópias usam concorrência limitada por grupos de 16.
+
+# 25. Seleção por arraste e auto-scroll
+
+`dragMediaSelection` mantém uma `DragSelectionSession` por gesto. Long press em item não selecionado entra em modo selecionar; em item selecionado entra em modo desselecionar. O conjunto `visited` impede alternância caótica quando o dedo retorna. Segmentos horizontais, verticais e diagonais são amostrados entre eventos para não pular células.
+
+As zonas superior e inferior controlam um único loop de auto-scroll por gesto, com velocidade proporcional à proximidade da borda. O loop continua a resolução das células atravessadas, usa escopo ligado à composição e não cria coroutine por pixel. Keys e `contentType` da grid permanecem estáveis.
+
+# 26. Densidade estrutural das grids
+
+A pinça altera `GridCells.Fixed`, não escala bitmaps. A mídia possui níveis discretos de 2 a 6 colunas; álbuns, de 2 a 4. Thresholds acumulados de 1,20 e 0,83 fornecem histerese. Antes da troca é capturada uma âncora visível, que é reposicionada após o regrid para preservar aproximadamente a região atual.
+
+`GalleryPreferencesStore` persiste separadamente `mediaGridColumns` e `albumGridColumns`. Seleção, busca, filtro, agrupamento e escopo do álbum não são reconstruídos durante a mudança de densidade.
+
+# 27. Ordenação independente de álbuns
+
+`AlbumSortMode` possui oito modos: nome crescente/decrescente, tamanho crescente/decrescente, quantidade crescente/decrescente e recente/antigo. Recência é a maior data efetiva entre as mídias do álbum. A preferência é persistida separadamente da ordenação das mídias internas.
+
+A agregação dos álbuns é feita em uma passagem sobre a lista já carregada e o resultado é memorizado pelo par lista/modo, evitando N+1 queries. A tela apenas ordena os resumos agregados; ela não consulta o MediaStore por card.

@@ -473,3 +473,35 @@ Os seguintes problemas bloqueiam qualquer versão estável:
 # 26. Navegação por álbuns
 
 A navegação por álbum deve usar exclusivamente metadados do MediaStore já disponíveis no índice privado. Ela não autoriza varredura arbitrária do filesystem, acesso a diretórios fora do escopo concedido ou qualquer escrita na biblioteca. Filtrar, pesquisar, agrupar, selecionar e visualizar um álbum são operações somente leitura.
+
+---
+
+# 27. Pipeline obrigatório para operações de mídia
+
+Desde a rodada de operações de 2026-08-10, toda alteração passa por `MediaOperationCoordinator` e `OperationValidator`. Activity, ViewModel e Composables somente emitem pedidos; eles não chamam `insert`, `update`, `delete`, trash ou streams diretamente.
+
+O fluxo obrigatório é: pedido da UI, revalidação em lote no MediaStore, confirmação interna do LINZ, consentimento oficial do Android quando exigido, operação fora da main thread, verificação do resultado, sincronização MediaStore/Room e atualização da UI. O snapshot leve do Room inclui `DATE_MODIFIED` exclusivamente para que essa comparação de segurança não dependa de uma Entity completa.
+
+A revalidação compara URI, ID, tipo, nome, MIME, tamanho, data de modificação, caminho relativo e estado ativo/lixeira. Item ausente ou divergente é rejeitado como inexistente ou desatualizado. Room nunca autoriza uma operação: ele continua sendo índice/cache e o MediaStore continua sendo a autoridade.
+
+# 28. Confirmações e segurança da sessão
+
+`SessionSafetyManager` existe apenas em memória do processo. A opção “Não perguntar novamente nesta sessão” pode suprimir somente a confirmação interna de lixeira, mover ou copiar. Ela é apagada quando o processo termina, nunca suprime a UI obrigatória do Android e nunca se aplica à exclusão permanente.
+
+Exclusão permanente sempre usa confirmação interna reforçada, informa quantidade, tamanho decimal, origem comum e que não existe Desfazer. Lixeira e restauração usam `MediaStore.createTrashRequest`; exclusão definitiva usa `MediaStore.createDeleteRequest`; renomear e mover usam `MediaStore.createWriteRequest`. Não há permissão de gerenciamento amplo de armazenamento.
+
+# 29. Renomear, mover e copiar
+
+Renomear é individual, preserva a extensão quando ela não é informada, rejeita nome vazio, caracteres inválidos e conflito. Mover aceita somente caminhos relativos existentes e validados, rejeita destinos protegidos e não sobrescreve conflito.
+
+Copiar cria um registro MediaStore pendente (`IS_PENDING=1`), copia em buffer fora da main thread, verifica nome, MIME e tamanho e somente então publica (`IS_PENDING=0`). Em falha, somente o URI incompleto criado pelo próprio LINZ é removido. A origem nunca é apagada ou modificada. A checagem de espaço é conservadora e não promete precisão absoluta.
+
+# 30. Lotes, falhas parciais e verificação
+
+Pedidos oficiais de consentimento são divididos em lotes de até 100 URIs e cópias em grupos controlados de 16. Resultados são mantidos item a item: sucessos não são apresentados como revertidos quando outros itens falham. Cancelamento marca apenas o restante não executado. Após qualquer resultado, inclusive parcial, o índice é sincronizado.
+
+O Desfazer da lixeira é uma restauração real: usa o estado retornado e novamente revalida o item como estando na lixeira antes de solicitar `createTrashRequest(..., false)`. Não existe Undo para exclusão permanente, mover, copiar ou renomear.
+
+# 31. Dataset destrutivo de validação
+
+Os testes físicos desta rodada usaram exclusivamente PNGs de 1 × 1, 67 B, criados e nomeados para descarte em `Pictures/LINZ_TEST/` e `Pictures/LINZ_TEST_DEST/`. Foram validados copiar, renomear, mover, lixeira, restauração e exclusão permanente no Moto G 5G Plus/API 30. O conteúdo pessoal existente não foi selecionado nem modificado. Uma cópia de teste renomeada permanece na lixeira do Android como artefato descartável documentado; o LINZ não executará limpeza silenciosa.

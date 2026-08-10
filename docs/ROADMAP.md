@@ -529,3 +529,26 @@ Uma fase só deve ser considerada concluída quando:
 - alterações estão versionadas no Git;
 - documentação está atualizada;
 - principais fluxos foram testados.
+
+---
+
+# Registro da rodada de operações seguras e UX — 2026-08-10
+
+Implementado e validado no Moto G 5G Plus/API 30:
+
+- `OperationValidator` com revalidação do MediaStore, proteção contra stale data, conflitos e caminhos protegidos;
+- `SessionSafetyManager` somente em memória, sem suprimir consentimento Android ou exclusão permanente;
+- lixeira e restauração real com Snackbar Desfazer;
+- exclusão permanente com aviso reforçado;
+- renomear individual com preservação de extensão;
+- mover e copiar para destino MediaStore validado, sem sobrescrita silenciosa;
+- lotes controlados, resultados parciais e sincronização posterior do índice;
+- menus equivalentes na seleção e no visualizador;
+- seleção por arraste com modo selecionar/desselecionar, proteção contra retoggle e auto-scroll por borda;
+- densidade estrutural persistente de 2–6 colunas para mídias e 2–4 para álbuns;
+- oito modos persistentes e independentes de ordenação de álbuns;
+- detalhes agregados de seleção múltipla e formatação decimal centralizada de armazenamento.
+
+Validação destrutiva real usou somente arquivos descartáveis `LINZ_TEST`: copiar, renomear, mover, lixeira, restaurar e excluir permanentemente concluíram com sucesso. Foi corrigido durante o teste um falso stale causado pela projeção leve sem `DATE_MODIFIED` e o botão Desfazer do visualizador que ficava atrás da barra de navegação.
+
+Seleção contínua e auto-scroll para baixo foram validados fisicamente com 20 e 101 itens; o ensaio de 101 percorreu 33.927 px em 1.626 passos. O retorno sobre item sem retoggle e o modo desselecionar também foram exercitados. Auto-scroll prolongado para cima e pinça multitoque injetada fisicamente continuam pendentes; os níveis estruturais e sua persistência foram validados pelos controles equivalentes. Compatibilidade API 33/34 foi compilada, porém os consentimentos dessas versões não foram testados neste aparelho API 30.
