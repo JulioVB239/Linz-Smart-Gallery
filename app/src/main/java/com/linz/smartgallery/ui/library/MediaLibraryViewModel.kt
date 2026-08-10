@@ -12,6 +12,12 @@ import com.linz.smartgallery.domain.gallery.GroupingMode
 import com.linz.smartgallery.domain.gallery.OrganizedGallery
 import com.linz.smartgallery.domain.gallery.SortingMode
 import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
+import com.linz.smartgallery.domain.presentation.AlbumSummary
+import com.linz.smartgallery.domain.presentation.GalleryPresentation
+import com.linz.smartgallery.domain.presentation.GalleryQuery
+import com.linz.smartgallery.domain.presentation.GalleryScope
+import com.linz.smartgallery.domain.presentation.MediaFilter
+import com.linz.smartgallery.domain.presentation.PeriodFilter
 import com.linz.smartgallery.media.permission.MediaAccessLevel
 import com.linz.smartgallery.media.permission.MediaPermissionManager
 import com.linz.smartgallery.media.permission.MediaPermissionStatus
@@ -19,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,11 +45,16 @@ class MediaLibraryViewModel(
     private var permissionRequestCount = 0
     private var syncJob: Job? = null
     private var organizationJob: Job? = null
+    private var albumJob: Job? = null
     private val initialPreferences = preferencesStore.read()
     private var groupingMode = initialPreferences.groupingMode
     private var sortingMode = initialPreferences.sortingMode
+    private var query = GalleryQuery(mediaFilter = initialPreferences.mediaFilter)
     private var cachedOrganization: OrganizedGallery? = null
     private var cachedItems: List<com.linz.smartgallery.domain.model.MediaItem>? = null
+    private var cachedQuery: GalleryQuery? = null
+    private var cachedAlbumItems: List<com.linz.smartgallery.domain.model.MediaItem>? = null
+    private var cachedAlbums: List<AlbumSummary> = emptyList()
 
     init {
         viewModelScope.launch {
@@ -115,8 +127,42 @@ class MediaLibraryViewModel(
         persistAndReorganize()
     }
 
+    fun setMediaFilter(filter: MediaFilter) {
+        if (query.mediaFilter == filter) return
+        query = query.copy(mediaFilter = filter)
+        preferencesStore.write(groupingMode, sortingMode, filter)
+        reorganizeCurrent()
+    }
+
+    fun setPeriodFilter(filter: PeriodFilter) {
+        if (query.periodFilter == filter) return
+        query = query.copy(periodFilter = filter)
+        reorganizeCurrent()
+    }
+
+    fun setSearch(search: String) {
+        if (query.search == search) return
+        query = query.copy(search = search)
+        reorganizeCurrent()
+    }
+
+    fun openAlbum(key: String, name: String) {
+        query = query.copy(scope = GalleryScope.Album(key, name), search = "")
+        reorganizeCurrent()
+    }
+
+    fun showAllMedia() {
+        if (query.scope == GalleryScope.AllMedia) return
+        query = query.copy(scope = GalleryScope.AllMedia, search = "")
+        reorganizeCurrent()
+    }
+
     private fun persistAndReorganize() {
-        preferencesStore.write(groupingMode, sortingMode)
+        preferencesStore.write(groupingMode, sortingMode, query.mediaFilter)
+        reorganizeCurrent()
+    }
+
+    private fun reorganizeCurrent() {
         val state = mutableUiState.value as? MediaLibraryUiState.Success ?: return
         organizationJob?.cancel()
         organizationJob = viewModelScope.launch {
@@ -127,6 +173,7 @@ class MediaLibraryViewModel(
                 organization = organization,
                 groupingMode = groupingMode,
                 sortingMode = sortingMode,
+                query = query,
             )
             Log.i(TAG, "Gallery organization completed: grouping=$groupingMode, sorting=$sortingMode, total=${(System.nanoTime() - startedAt) / 1_000_000L} ms")
         }
@@ -197,6 +244,16 @@ class MediaLibraryViewModel(
         snapshot: MediaLibrarySnapshot,
         isSyncing: Boolean,
     ) {
+        val firstContent = mutableUiState.value !is MediaLibraryUiState.Success
+        val canPreviewLoadedOrder = firstContent &&
+            query.scope == GalleryScope.AllMedia && query.mediaFilter == MediaFilter.ALL &&
+            query.periodFilter == PeriodFilter.ANY && query.search.isBlank() &&
+            (groupingMode != GroupingMode.NONE || sortingMode != SortingMode.NEWEST)
+        val organization = if (canPreviewLoadedOrder) {
+            GalleryOrganizer.loadedOrder(snapshot.items)
+        } else if (snapshot.stats.totalCount > 0L) {
+            organizationFor(snapshot)
+        } else null
         mutableUiState.value = if (snapshot.stats.totalCount == 0L) {
             MediaLibraryUiState.Empty(permissionStatus, snapshot, isSyncing)
         } else {
@@ -204,23 +261,61 @@ class MediaLibraryViewModel(
                 permissionStatus = permissionStatus,
                 snapshot = snapshot,
                 isSyncing = isSyncing,
-                organization = organizationFor(snapshot),
+                organization = requireNotNull(organization),
                 groupingMode = groupingMode,
                 sortingMode = sortingMode,
+                query = query,
+                albums = if (cachedAlbumItems === snapshot.items) cachedAlbums else emptyList(),
             )
+        }
+        if (canPreviewLoadedOrder) {
+            organizationJob?.cancel()
+            organizationJob = viewModelScope.launch {
+                val startedAt = System.nanoTime()
+                delay(750L)
+                val current = mutableUiState.value as? MediaLibraryUiState.Success ?: return@launch
+                val organized = organizationFor(snapshot)
+                if (current.snapshot.items === snapshot.items) {
+                    mutableUiState.value = current.copy(organization = organized, groupingMode = groupingMode, sortingMode = sortingMode)
+                    Log.i(TAG, "Deferred initial organization completed: grouping=$groupingMode, sorting=$sortingMode, total=${(System.nanoTime() - startedAt) / 1_000_000L} ms")
+                }
+            }
+        }
+        if (snapshot.stats.totalCount > 0L && cachedAlbumItems !== snapshot.items) {
+            albumJob?.cancel()
+            albumJob = viewModelScope.launch {
+                val albums = albumsFor(snapshot)
+                val current = mutableUiState.value as? MediaLibraryUiState.Success ?: return@launch
+                if (current.snapshot.items === snapshot.items) mutableUiState.value = current.copy(albums = albums)
+            }
         }
     }
 
     private suspend fun organizationFor(snapshot: MediaLibrarySnapshot): OrganizedGallery {
         val existing = cachedOrganization
-        if (cachedItems === snapshot.items && existing?.groupingMode == groupingMode && existing.sortingMode == sortingMode) {
+        if (cachedItems === snapshot.items && cachedQuery == query && existing?.groupingMode == groupingMode && existing.sortingMode == sortingMode) {
             return existing
         }
         return withContext(Dispatchers.Default) {
-            GalleryOrganizer.organize(snapshot.items, groupingMode, sortingMode)
+            GalleryOrganizer.organize(
+                GalleryPresentation.filter(snapshot.items, query),
+                groupingMode,
+                sortingMode,
+            )
         }.also {
             cachedItems = snapshot.items
+            cachedQuery = query
             cachedOrganization = it
+        }
+    }
+
+    private suspend fun albumsFor(snapshot: MediaLibrarySnapshot): List<AlbumSummary> {
+        if (cachedAlbumItems === snapshot.items) return cachedAlbums
+        val startedAt = System.nanoTime()
+        return withContext(Dispatchers.Default) { GalleryPresentation.albums(snapshot.items) }.also {
+            cachedAlbumItems = snapshot.items
+            cachedAlbums = it
+            Log.i(TAG, "Album aggregation completed: albums=${it.size}, items=${snapshot.items.size}, total=${(System.nanoTime() - startedAt) / 1_000_000L} ms")
         }
     }
 

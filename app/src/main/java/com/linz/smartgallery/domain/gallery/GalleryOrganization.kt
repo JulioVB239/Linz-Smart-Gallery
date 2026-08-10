@@ -29,6 +29,21 @@ data class OrganizedGallery(
 )
 
 object GalleryOrganizer {
+    fun loadedOrder(items: List<MediaItem>): OrganizedGallery = OrganizedGallery(
+        groupingMode = GroupingMode.NONE,
+        sortingMode = SortingMode.NEWEST,
+        groups = listOf(
+            MediaGroup(
+                key = "loaded",
+                title = "Biblioteca",
+                items = items,
+                totalSizeBytes = items.sumOf { it.sizeBytes ?: 0L },
+                unknownSizeCount = items.count { it.sizeBytes == null },
+            ),
+        ),
+        orderedItems = items,
+    )
+
     fun organize(
         items: List<MediaItem>,
         groupingMode: GroupingMode,

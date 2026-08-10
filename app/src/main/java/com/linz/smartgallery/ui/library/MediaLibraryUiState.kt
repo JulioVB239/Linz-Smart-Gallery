@@ -4,6 +4,8 @@ import com.linz.smartgallery.domain.model.MediaLibrarySnapshot
 import com.linz.smartgallery.domain.gallery.GroupingMode
 import com.linz.smartgallery.domain.gallery.SortingMode
 import com.linz.smartgallery.domain.gallery.OrganizedGallery
+import com.linz.smartgallery.domain.presentation.AlbumSummary
+import com.linz.smartgallery.domain.presentation.GalleryQuery
 import com.linz.smartgallery.media.permission.MediaPermissionStatus
 
 sealed interface MediaLibraryUiState {
@@ -26,6 +28,8 @@ sealed interface MediaLibraryUiState {
         val organization: OrganizedGallery,
         val groupingMode: GroupingMode,
         val sortingMode: SortingMode,
+        val query: GalleryQuery,
+        val albums: List<AlbumSummary>,
     ) : MediaLibraryUiState
 
     data class Empty(
